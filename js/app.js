@@ -1,0 +1,1249 @@
+/* ==========================================================================
+   Main Application Controller — UK Emergency Book
+   Zero-server local web app · Clean Editorial Utility
+   ========================================================================== */
+
+(function () {
+  window.HEB = window.HEB || {};
+
+  let config = window.HEB.STATE.loadConfig();
+  let guideData = null;
+  let guideDirty = false;
+  let isGenerating = false;
+  let rebuildTimer = null;
+  let lastLogMap = {};
+
+  const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function scheduleAutoRebuild() {
+    if (!guideData) return;
+    clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => {
+      if (!isGenerating && guideDirty && (config.locationQuery || "").trim()) {
+        generateGuide(false, true);
+      }
+    }, 450);
+  }
+
+  function persist(markDirty, autoRebuild) {
+    window.HEB.STATE.saveConfig(config);
+    if (markDirty && guideData) {
+      guideDirty = true;
+      if (autoRebuild) scheduleAutoRebuild();
+    }
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute("data-theme", config.theme === "dark" ? "dark" : "light");
+    const quickBtn = $("quickThemeBtn");
+    if (quickBtn) quickBtn.textContent = config.theme === "dark" ? "Light mode" : "Dark mode";
+    const lightBtn = $("themeLightBtn");
+    const darkBtn = $("themeDarkBtn");
+    if (lightBtn && darkBtn) {
+      lightBtn.classList.toggle("active", config.theme !== "dark");
+      darkBtn.classList.toggle("active", config.theme === "dark");
+    }
+  }
+
+  function switchView(viewId) {
+    document.querySelectorAll(".view-panel").forEach((el) => el.classList.toggle("active", el.id === `view-${viewId}`));
+    document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewId));
+    if (viewId === "studio") renderCoverStudio();
+    if (viewId === "preview") renderGuidePreview();
+    if (viewId === "settings") renderSettings();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function setBuildButtonsBusy(busy) {
+    [$("generateGuideBtn"), $("generateGuideBottomBtn")].filter(Boolean).forEach((btn) => {
+      btn.disabled = busy;
+      btn.textContent = busy ? "Building guide..." : "Build emergency guide";
+    });
+  }
+
+  // =========================================================================
+  // 1. BUILDER VIEW
+  // =========================================================================
+  function renderBuilder() {
+    $("modePostcodeBtn").classList.toggle("active", config.locationMode === "postcode");
+    $("modeTownBtn").classList.toggle("active", config.locationMode === "town");
+    const locInput = $("locationInput");
+    locInput.value = config.locationQuery || "";
+    if (config.locationMode === "postcode") {
+      locInput.placeholder = "e.g. RG30 2SY, WS13 8PE, EH1 1YZ";
+      locInput.classList.add("postcode-input");
+      $("locationHint").textContent = "Enter any UK postcode to look up local services, council details, and nearby hazards.";
+    } else {
+      locInput.placeholder = "e.g. York, Reading, Cardiff, Inverness";
+      locInput.classList.remove("postcode-input");
+      $("locationHint").textContent = "No postcode needed. The centre of this UK city or town will be used as your starting point.";
+    }
+
+    const grid = $("sectionToggleGrid");
+    grid.innerHTML = window.HEB.DATA.SECTIONS.map((s) => {
+      const checked = !!config.sections[s.id];
+      return `
+        <div class="toggle-row ${checked ? "" : "is-off"}">
+          <div>
+            <div class="toggle-row-title">${escapeHtml(s.title)}</div>
+            <p class="toggle-row-desc">${escapeHtml(s.desc)}</p>
+          </div>
+          <label class="switch" aria-label="Toggle ${escapeHtml(s.title)}">
+            <input type="checkbox" data-section-toggle="${s.id}" ${checked ? "checked" : ""}>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      `;
+    }).join("");
+
+    grid.querySelectorAll("input[data-section-toggle]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        config.sections[cb.dataset.sectionToggle] = cb.checked;
+        persist(true, true);
+        renderBuilder();
+        updateSummaryPanel();
+      });
+    });
+
+    const lovedPanel = $("lovedOnesPanel");
+    lovedPanel.classList.toggle("hidden", !config.sections.routes);
+    $("includeDrivingToggle").checked = !!config.includeDrivingRoutes;
+    renderLovedOnesList();
+    updateSummaryPanel();
+  }
+
+  function renderLovedOnesList() {
+    const list = $("lovedOnesList");
+    if (!config.lovedOnes.length) {
+      list.innerHTML = `<p class="field-hint" style="padding:12px 0">No destinations added yet. Click <strong>Add destination</strong> above to generate walking routes to family or friends.</p>`;
+      return;
+    }
+
+    list.innerHTML = config.lovedOnes.map((item, idx) => `
+      <div class="loved-row" data-loved-id="${item.id}">
+        <div class="loved-row-head">
+          <span class="loved-row-label">Destination ${idx + 1}</span>
+          <button type="button" class="btn-link btn-link-danger" data-remove-loved="${item.id}">Remove</button>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label">Name</label>
+            <input type="text" class="input" data-loved-field="name" data-loved-id="${item.id}" value="${escapeHtml(item.name)}" placeholder="e.g. Mum and Dad, Grandma, Sam">
+          </div>
+          <div class="field">
+            <label class="field-label">UK postcode or town</label>
+            <input type="text" class="input" data-loved-field="query" data-loved-id="${item.id}" value="${escapeHtml(item.query)}" placeholder="e.g. OX1 2JD or Bristol">
+          </div>
+        </div>
+      </div>
+    `).join("");
+
+    list.querySelectorAll("input[data-loved-field]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const entry = config.lovedOnes.find((x) => x.id === inp.dataset.lovedId);
+        if (entry) {
+          entry[inp.dataset.lovedField] = inp.value;
+          persist(true);
+          updateSummaryPanel();
+        }
+      });
+    });
+
+    list.querySelectorAll("button[data-remove-loved]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        config.lovedOnes = config.lovedOnes.filter((x) => x.id !== btn.dataset.removeLoved);
+        persist(true);
+        renderLovedOnesList();
+        updateSummaryPanel();
+      });
+    });
+  }
+
+  function updateSummaryPanel() {
+    const enabledSecs = window.HEB.DATA.SECTIONS.filter((s) => config.sections[s.id]).length;
+    const enabledSrcs = window.HEB.DATA.DATA_SOURCES.filter((d) => config.dataSources[d.id]).length;
+    const validLoved = config.sections.routes
+      ? config.lovedOnes.filter((l) => (l.query || "").trim().length > 0).length
+      : 0;
+
+    $("sumLocation").textContent = (config.locationQuery || "").trim() || "Not set";
+    $("sumSections").textContent = `${enabledSecs} of ${window.HEB.DATA.SECTIONS.length}`;
+    $("sumRoutes").textContent = config.sections.routes
+      ? `${validLoved} ${validLoved === 1 ? "destination" : "destinations"}`
+      : "Excluded";
+    $("sumSources").textContent = `${enabledSrcs} of ${window.HEB.DATA.DATA_SOURCES.length} active`;
+
+    const hasGuide = !!guideData;
+    $("exportFromSummaryBtn").disabled = !hasGuide;
+    $("openPreviewFromSummaryBtn").disabled = !hasGuide;
+  }
+
+  // =========================================================================
+  // 2. GUIDE GENERATION PIPELINE + FORCE RETRY
+  // =========================================================================
+  function renderFetchLog() {
+    const html = Object.entries(lastLogMap).map(([key, it]) => `
+      <li>
+        <span>${escapeHtml(it.label)}</span>
+        <span style="display:inline-flex;align-items:center;gap:8px">
+          <span class="tabular fetch-status-${it.state}">${escapeHtml(it.detail)}</span>
+          ${it.canRetry ? `<button type="button" class="btn-link" data-retry-source="${key}" style="padding:0">Retry</button>` : ""}
+        </span>
+      </li>
+    `).join("");
+
+    [$("fetchLogList"), $("previewFetchLogList")].filter(Boolean).forEach((ul) => {
+      ul.classList.remove("hidden");
+      ul.innerHTML = html;
+      ul.querySelectorAll("button[data-retry-source]").forEach((btn) => {
+        btn.addEventListener("click", () => retrySingleSource(btn.dataset.retrySource));
+      });
+    });
+  }
+
+  function setLogItem(key, label, state, detail, canRetry) {
+    lastLogMap[key] = { label, state, detail, canRetry: !!canRetry };
+    renderFetchLog();
+  }
+
+  async function retrySingleSource(key) {
+    if (!guideData || isGenerating) return;
+    const S = window.HEB.SERVICES;
+    const home = guideData.home;
+
+    if (key === "osm") {
+      setLogItem("osm", "OpenStreetMap Overpass", "busy", "Retrying...", false);
+      try {
+        const res = await S.fetchOverpassLocalData(home.lat, home.lon);
+        guideData.overpass = res;
+        if (!guideData.activeSourceIds.includes("overpass")) guideData.activeSourceIds.push("overpass");
+        const count = res.hospitals.length + res.gps.length + res.pharmacies.length + res.waterSources.length + res.hazards.length;
+        setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`, false);
+        if (config.sections.localDirectory) {
+          guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, res, config.dataSources.mapTiles);
+        }
+        if (config.sections.hazards) {
+          guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, res.hazards, guideData.nuclearSites, guideData.weather, config.dataSources.mapTiles);
+        }
+        renderGuidePreview();
+      } catch (_) {
+        setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true);
+      }
+    } else if (key === "flood") {
+      setLogItem("flood", "EA Flood Monitoring", "busy", "Retrying...", false);
+      const res = await S.fetchEaFloodData(home.lat, home.lon, home.country);
+      guideData.flood = res;
+      if (res.status === "live") {
+        if (!guideData.activeSourceIds.includes("eaFlood")) guideData.activeSourceIds.push("eaFlood");
+        setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`, false);
+      } else {
+        setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
+      }
+      renderGuidePreview();
+    }
+  }
+
+  async function generateGuide(triggeredFromPreview, stayOnCurrentView) {
+    if (isGenerating) return;
+    clearTimeout(rebuildTimer);
+    const query = ($("locationInput").value || config.locationQuery || "").trim();
+    const errBox = $("builderError");
+    errBox.classList.add("hidden");
+
+    if (!query) {
+      errBox.textContent = "Please enter a UK postcode or city/town first.";
+      errBox.classList.remove("hidden");
+      switchView("builder");
+      return;
+    }
+
+    config.locationQuery = query;
+    persist(false);
+
+    isGenerating = true;
+    setBuildButtonsBusy(true);
+    lastLogMap = {};
+
+    const pvLogWrap = $("previewFetchLogWrap");
+    if (pvLogWrap) {
+      pvLogWrap.classList.toggle("hidden", !triggeredFromPreview);
+    }
+
+    const src = config.dataSources;
+    const S = window.HEB.SERVICES;
+    const activeSourceIds = [];
+
+    try {
+      setLogItem("geo", "Location lookup", "busy", "Resolving...");
+      const home = await S.resolveUkLocation(query, config.locationMode, src);
+      setLogItem("geo", "Location lookup", "ok", home.postcode || home.town);
+      activeSourceIds.push(home.source === "Postcodes.io" ? "postcodesIo" : "nominatim");
+
+      let regional = null;
+      if (src.ukUtilities) {
+        regional = window.HEB.DATA.lookupRegionalServices(home.country, home.region, home.council);
+        activeSourceIds.push("ukUtilities");
+      }
+
+      const needsOverpass = config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras;
+      const needsPolice = config.sections.localDirectory;
+      const needsWeather = config.sections.hazards || config.sections.weather;
+      const needsFlood = config.sections.hazards;
+
+      let overpass = null, police = null, weather = null, flood = null;
+      const tasks = [];
+
+      if (needsOverpass) {
+        if (src.overpass) {
+          setLogItem("osm", "OpenStreetMap Overpass", "busy", "Querying...");
+          tasks.push(
+            S.fetchOverpassLocalData(home.lat, home.lon)
+              .then((res) => {
+                overpass = res;
+                activeSourceIds.push("overpass");
+                const count = res.hospitals.length + res.gps.length + res.pharmacies.length + res.waterSources.length + res.hazards.length;
+                setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`);
+              })
+              .catch(() => setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true))
+          );
+        } else {
+          setLogItem("osm", "OpenStreetMap Overpass", "warn", "Disabled");
+        }
+      }
+
+      if (needsPolice) {
+        if (src.policeUk) {
+          setLogItem("police", "Data.police.uk", "busy", "Looking up...");
+          tasks.push(
+            S.fetchPoliceNeighbourhood(home.lat, home.lon)
+              .then((res) => {
+                police = res;
+                if (res) {
+                  activeSourceIds.push("policeUk");
+                  setLogItem("police", "Data.police.uk", "ok", res.forceName);
+                } else {
+                  setLogItem("police", "Data.police.uk", "warn", "Not found");
+                }
+              })
+              .catch(() => setLogItem("police", "Data.police.uk", "warn", "Unavailable"))
+          );
+        } else {
+          setLogItem("police", "Data.police.uk", "warn", "Disabled");
+        }
+      }
+
+      if (needsWeather) {
+        if (src.openMeteo) {
+          setLogItem("weather", "Open-Meteo archive", "busy", "Analysing...");
+          tasks.push(
+            S.fetchWeatherAndHistory(home.lat, home.lon)
+              .then((res) => {
+                weather = res;
+                activeSourceIds.push("openMeteo");
+                setLogItem("weather", "Open-Meteo archive", "ok", `Wind ${res.prevailingWindFrom}`);
+              })
+              .catch(() => setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable"))
+          );
+        } else {
+          setLogItem("weather", "Open-Meteo archive", "warn", "Disabled");
+        }
+      }
+
+      if (needsFlood) {
+        if (src.eaFlood) {
+          setLogItem("flood", "EA Flood Monitoring", "busy", "Checking...");
+          tasks.push(
+            S.fetchEaFloodData(home.lat, home.lon, home.country)
+              .then((res) => {
+                flood = res;
+                if (res.status === "live") {
+                  activeSourceIds.push("eaFlood");
+                  setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`);
+                } else if (res.status === "outside-england") {
+                  setLogItem("flood", "EA Flood Monitoring", "ok", "Regional Floodline");
+                } else {
+                  setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
+                }
+              })
+          );
+        } else {
+          setLogItem("flood", "EA Flood Monitoring", "warn", "Disabled");
+        }
+      }
+
+      await Promise.all(tasks);
+
+      let nuclearSites = [];
+      if (config.sections.hazards && src.onrNuclear) {
+        nuclearSites = S.computeNearbyNuclearSites(home.lat, home.lon, weather && weather.prevailingWindFrom);
+        activeSourceIds.push("onrNuclear");
+      }
+
+      const routes = [];
+      const validLoved = config.sections.routes
+        ? config.lovedOnes.filter((l) => (l.query || "").trim().length > 0)
+        : [];
+
+      if (validLoved.length) {
+        setLogItem("routes", "Routes to loved ones", "busy", "Routing...");
+        for (const lv of validLoved) {
+          try {
+            const dest = await S.resolveUkLocation(lv.query, null, src);
+            dest.customName = (lv.name || "").trim() || dest.town || lv.query;
+            const walking = await S.fetchRoute(home, dest, "walking", src.osrmRouting);
+            const walkingMap = await window.HEB.MAPS.renderRouteMap(home, dest, walking, src.mapTiles);
+
+            let driving = null, drivingMap = null;
+            if (config.includeDrivingRoutes) {
+              driving = await S.fetchRoute(home, dest, "driving", src.osrmRouting);
+              drivingMap = await window.HEB.MAPS.renderRouteMap(home, dest, driving, src.mapTiles);
+            }
+            routes.push({ dest, walking, walkingMap, driving, drivingMap });
+          } catch (_) {}
+        }
+        if (src.osrmRouting) activeSourceIds.push("osrmRouting");
+        setLogItem("routes", "Routes to loved ones", routes.length ? "ok" : "warn", `${routes.length} of ${validLoved.length} ready`);
+      }
+
+      const maps = {};
+      if (config.sections.localDirectory || config.sections.hazards) {
+        setLogItem("maps", "Map rendering", "busy", "Drawing...");
+        if (config.sections.localDirectory) {
+          maps.local = await window.HEB.MAPS.renderLocalMap(home, overpass, src.mapTiles);
+        }
+        if (config.sections.hazards) {
+          maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, overpass && overpass.hazards, nuclearSites, weather, src.mapTiles);
+        }
+        if (src.mapTiles) activeSourceIds.push("mapTiles");
+        setLogItem("maps", "Map rendering", "ok", "Ready");
+      }
+
+      if (src.ukGuidance) activeSourceIds.push("ukGuidance");
+      if (src.redCross72h && config.sections.checklists) activeSourceIds.push("redCross72h");
+      if (src.ukCmoScripts && config.sections.cmoScripts) activeSourceIds.push("ukCmoScripts");
+
+      const uniqueIds = Array.from(new Set(activeSourceIds));
+      const activeSourceObjects = window.HEB.DATA.DATA_SOURCES.filter((ds) => uniqueIds.includes(ds.id));
+
+      guideData = {
+        generatedAt: new Date().toISOString(),
+        home,
+        regional,
+        overpass,
+        police,
+        weather,
+        flood,
+        nuclearSites,
+        routes,
+        maps,
+        activeSourceIds: uniqueIds,
+        activeSourceObjects,
+        activeSourceNames: activeSourceObjects.map((d) => d.name)
+      };
+      guideDirty = false;
+
+      updateSummaryPanel();
+      renderGuidePreview();
+      renderCoverStudio();
+      if (!stayOnCurrentView) {
+        switchView("preview");
+      }
+      if (pvLogWrap) pvLogWrap.classList.toggle("hidden", !triggeredFromPreview);
+    } catch (err) {
+      errBox.textContent = err.message || "Could not build the guide. Please check your location and try again.";
+      errBox.classList.remove("hidden");
+      if (pvLogWrap) pvLogWrap.classList.add("hidden");
+    } finally {
+      isGenerating = false;
+      setBuildButtonsBusy(false);
+    }
+  }
+
+  // =========================================================================
+  // 3. INTERACTIVE GUIDE PREVIEW
+  // =========================================================================
+  function renderGuidePreview() {
+    const container = $("previewContainer");
+    if (!guideData) {
+      const hasLoc = (config.locationQuery || "").trim().length > 0;
+      container.innerHTML = `
+        <div class="empty-state">
+          <h2>No guide generated yet</h2>
+          <p>${hasLoc
+            ? `Your starting location is set to <strong>${escapeHtml(config.locationQuery)}</strong>. Build your handbook now to inspect local maps, emergency numbers, and routes.`
+            : "Enter a UK postcode or town in the Builder tab, then build your handbook to review maps, local services, and routes here."}</p>
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="previewBuildNowBtn">${hasLoc ? "Build emergency guide" : "Go to Builder"}</button>
+            ${hasLoc ? `<button type="button" class="btn-link" id="emptyGoBuilderBtn">Edit settings in Builder</button>` : ""}
+          </div>
+        </div>
+      `;
+      $("previewBuildNowBtn").addEventListener("click", () => {
+        if (hasLoc) generateGuide(true);
+        else switchView("builder");
+      });
+      const b = $("emptyGoBuilderBtn");
+      if (b) b.addEventListener("click", () => switchView("builder"));
+      return;
+    }
+
+    const g = guideData;
+    const enabled = window.HEB.DATA.SECTIONS.filter((s) => config.sections[s.id]);
+    const createdStr = new Date(g.generatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+    let html = "";
+    if (guideDirty) {
+      html += `
+        <div class="notice notice-accent" style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div>
+            <div class="notice-title">Your settings have changed</div>
+            Rebuild the guide to refresh this preview and PDF with your latest location, sections, or data sources.
+          </div>
+          <button type="button" class="btn btn-primary" id="previewRebuildBtn">Build emergency guide</button>
+        </div>
+      `;
+    }
+
+    html += `
+      <div class="preview-bar">
+        <div>
+          <div class="preview-loc">${escapeHtml(g.home.label)}</div>
+          <div class="preview-meta">
+            ${g.home.lat.toFixed(5)}°N, ${Math.abs(g.home.lon).toFixed(5)}°${g.home.lon < 0 ? "W" : "E"} · ${escapeHtml(g.home.council || g.home.country)} · Built ${createdStr}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <button type="button" class="btn-link" id="pvOpenStudioBtn">Customise cover</button>
+          <button type="button" class="btn btn-primary" id="pvQuickPdfBtn">Download A4 PDF</button>
+        </div>
+      </div>
+
+      <nav class="preview-jump" aria-label="Guide sections">
+        ${enabled.map((s) => `<a href="#sec-${s.id}">${escapeHtml(s.short)}</a>`).join("")}
+      </nav>
+    `;
+
+    if (config.sections.first10) {
+      html += sectionWrap("first10", "The first 10 minutes", `
+        <div class="reading-grid">
+          ${window.HEB.DATA.FIRST_10_MINUTES.map((c) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(c.title)}</h3>
+              <ul>${c.steps.map((st) => `<li>${escapeHtml(st)}</li>`).join("")}</ul>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.firstAid) {
+      const fam = window.HEB.DATA.FIRST_AID_METADATA;
+      html += sectionWrap("firstAid", `First aid (Source: ${fam.source}; Retrieved ${fam.retrievedDate})`, `
+        <div class="reading-grid">
+          ${window.HEB.DATA.FIRST_AID_GUIDES.map((fa) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(fa.title)}</h3>
+              <ul>${fa.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.localDirectory) {
+      const osm = g.overpass;
+      const rows = [];
+      if (osm) {
+        (osm.hospitals || []).forEach((h) => rows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${h.distMi.toFixed(1)} mi ${h.compass}`, h.phone || h.address || "-"]));
+        (osm.gps || []).slice(0, 4).forEach((x) => rows.push(["GP / Clinic", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.phone || x.address || "-"]));
+        (osm.pharmacies || []).slice(0, 4).forEach((x) => rows.push(["Pharmacy", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.openingHours || x.phone || x.address || "-"]));
+        (osm.policeStations || []).slice(0, 2).forEach((x) => rows.push(["Police station", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.address || "101 / 999"]));
+        (osm.fireStations || []).slice(0, 2).forEach((x) => rows.push(["Fire station", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.address || "999"]));
+      }
+
+      html += sectionWrap("localDirectory", "Local area, maps, and emergency directory", `
+        ${g.maps && g.maps.local ? `
+          <div class="map-grid">
+            <figure class="map-figure">
+              <img src="${g.maps.local}" alt="Local street map">
+              <figcaption><span>Red: Home. Blue H: Hospital. Green Rx: Pharmacy. Cyan W: Water source.</span><span class="tabular">${escapeHtml(g.home.postcode || g.home.town)}</span></figcaption>
+            </figure>
+          </div>
+        ` : ""}
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Service</th><th>Number</th><th>Notes</th></tr></thead>
+            <tbody>
+              ${window.HEB.DATA.UK_NATIONAL_NUMBERS.map((n) => `<tr><td><strong>${escapeHtml(n.service)}</strong></td><td>${escapeHtml(n.number)}</td><td>${escapeHtml(n.note)}</td></tr>`).join("")}
+              ${g.regional ? `
+                <tr><td><strong>Electricity network</strong></td><td>${escapeHtml(g.regional.dno)}</td><td>${escapeHtml(g.regional.dnoReporting)}</td></tr>
+                <tr><td><strong>Water company</strong></td><td>${escapeHtml(g.regional.water)}</td><td>Mains water supply and leaks</td></tr>
+                <tr><td><strong>${escapeHtml(g.regional.floodAuthority)}</strong></td><td>${escapeHtml(g.regional.floodPhone)}</td><td>24/7 flood advice</td></tr>
+                <tr><td><strong>BBC Local Radio</strong></td><td>${escapeHtml(g.regional.bbcLocal)}</td><td>County flood, road, and utility updates</td></tr>
+                <tr><td><strong>National Emergency Radio</strong></td><td>${escapeHtml(g.regional.bbcNational)}</td><td>Power-resilient national broadcasts</td></tr>
+              ` : ""}
+              ${g.police ? `<tr><td><strong>Local policing team</strong></td><td>${escapeHtml(g.police.forceName)}</td><td>${escapeHtml(g.police.teamName)}</td></tr>` : ""}
+            </tbody>
+          </table>
+        </div>
+        <h3>Key household utility codes (where to find them)</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Utility</th><th>Code / reference</th><th>Purpose</th><th>Where to find it</th></tr></thead>
+            <tbody>
+              ${window.HEB.DATA.UK_UTILITY_CODES.map((u) => `<tr><td><strong>${escapeHtml(u.utility)}</strong></td><td><strong>${escapeHtml(u.code)}</strong></td><td>${escapeHtml(u.purpose)}</td><td>${escapeHtml(u.whereToFind)}</td></tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${rows.length ? `
+          <h3>Nearest mapped services (OpenStreetMap)</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Type</th><th>Name</th><th>Distance</th><th>Details</th></tr></thead>
+              <tbody>${rows.map((r) => `<tr><td><strong>${escapeHtml(r[0])}</strong></td><td>${escapeHtml(r[1])}</td><td>${escapeHtml(r[2])}</td><td>${escapeHtml(r[3])}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
+        ` : `<div class="notice">OpenStreetMap local services were not loaded. Use the Retry button in the Builder summary or check your connection.</div>`}
+      `);
+    }
+
+    if (config.sections.hazards) {
+      html += sectionWrap("hazards", "Hazards, flood risk, and shelter zones", `
+        ${g.maps && g.maps.hazards ? `
+          <div class="map-grid">
+            <figure class="map-figure">
+              <img src="${g.maps.hazards}" alt="2, 5, and 10 mile hazard ring map">
+              <figcaption><span>2, 5, and 10 mile concentric rings around home.</span><span class="tabular">${g.weather ? `Prevailing wind: ${g.weather.prevailingWindFrom} toward ${g.weather.prevailingWindToward}` : ""}</span></figcaption>
+            </figure>
+          </div>
+        ` : ""}
+        ${g.nuclearSites && g.nuclearSites.length ? `
+          <h3>Nearest ONR licensed UK nuclear sites</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Site</th><th>Type</th><th>Distance and bearing</th><th>Wind relationship</th></tr></thead>
+              <tbody>${g.nuclearSites.map((n) => `<tr><td><strong>${escapeHtml(n.name)}</strong></td><td>${escapeHtml(n.type)}</td><td>${n.distMi.toFixed(1)} mi ${n.compass}</td><td>${escapeHtml(n.downwindNote)}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
+        ` : ""}
+        ${g.overpass && g.overpass.hazards && g.overpass.hazards.length ? `
+          <h3>Nearby industrial, power, and storage facilities</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Facility</th><th>Category</th><th>Distance and bearing</th></tr></thead>
+              <tbody>${g.overpass.hazards.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong></td><td>${escapeHtml(h.kind)}</td><td>${h.distMi.toFixed(1)} mi ${h.compass}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
+        ` : ""}
+        ${g.flood ? `
+          <div class="notice"><div class="notice-title">Flood monitoring</div>${escapeHtml(g.flood.note)}</div>
+          ${g.flood.stations && g.flood.stations.length ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Monitoring station</th><th>River / waterbody</th><th>Distance</th></tr></thead>
+                <tbody>${g.flood.stations.map((s) => `<tr><td><strong>${escapeHtml(s.label)}</strong></td><td>${escapeHtml(s.riverName || s.town || "-")}</td><td>${s.distMi ? `${s.distMi} mi` : "-"}</td></tr>`).join("")}</tbody>
+              </table>
+            </div>
+          ` : ""}
+        ` : ""}
+      `);
+    }
+
+    if (config.sections.procedures) {
+      html += sectionWrap("procedures", "Specific UK emergency procedures", `
+        <div class="reading-grid">
+          ${window.HEB.DATA.UK_PROCEDURES.map((p) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(p.title)}</h3>
+              <ul>${p.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.waterFood) {
+      const filterImg = window.HEB.GRAPHICS.getDiagramDataUrl("water-filter");
+      const tarpImg = window.HEB.GRAPHICS.getDiagramDataUrl("rain-tarp");
+      html += sectionWrap("waterFood", "Water, food, and sanitation", `
+        ${g.overpass && g.overpass.waterSources && g.overpass.waterSources.length ? `
+          <h3>Nearest mapped potential water sources</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Name</th><th>Type</th><th>Distance and bearing</th></tr></thead>
+              <tbody>${g.overpass.waterSources.map((w) => `<tr><td><strong>${escapeHtml(w.name)}</strong></td><td>${escapeHtml(w.kind)}</td><td>${w.distMi.toFixed(1)} mi ${w.compass}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
+        ` : ""}
+        <div class="map-grid">
+          ${filterImg ? `<figure class="map-figure"><img src="${filterImg}" alt="Improvised bottle water filter diagram"><figcaption><span>Diagram A: Improvised layered bottle water filter (always boil or disinfect after filtering).</span></figcaption></figure>` : ""}
+          ${tarpImg ? `<figure class="map-figure"><img src="${tarpImg}" alt="Rainwater collection tarp diagram"><figcaption><span>Diagram B: Emergency rainwater collection tarpaulin setup.</span></figcaption></figure>` : ""}
+        </div>
+        <div class="reading-grid">
+          ${window.HEB.DATA.WATER_FOOD_GUIDE.purificationSteps.map((st) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(st.step)}</h3>
+              <p style="margin:0;color:var(--ink-secondary)">${escapeHtml(st.detail)}</p>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.warmthRadio) {
+      html += sectionWrap("warmthRadio", "Warmth, light, and emergency radio", `
+        ${g.regional ? `
+          <div class="notice" style="margin-bottom:20px">
+            <div class="notice-title">Emergency FM radio frequencies</div>
+            <div><strong>BBC Local:</strong> ${escapeHtml(g.regional.bbcLocal)}</div>
+            <div><strong>National:</strong> ${escapeHtml(g.regional.bbcNational)}</div>
+          </div>
+        ` : ""}
+        <div class="reading-grid">
+          ${window.HEB.DATA.WARMTH_RADIO_GUIDE.map((w) => `
+            <div class="reading-item"><h3>${escapeHtml(w.title)}</h3><ul>${w.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join("")}</ul></div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.cmoScripts) {
+      const cmo = window.HEB.DATA.UK_CMO_SCRIPTS;
+      html += sectionWrap("cmoScripts", "UK Government power outage radio scripts (UK CMOs)", `
+        <p class="block-desc">${escapeHtml(cmo.attribution)}</p>
+        <div class="reading-grid">
+          ${cmo.scripts.map((sc) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(sc.title)}</h3>
+              <p style="margin:0 0 8px;font-style:italic;color:var(--ink-muted)">"${escapeHtml(sc.opening)}"</p>
+              <ul>${sc.points.map((pt) => `<li>${escapeHtml(pt)}</li>`).join("")}</ul>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    if (config.sections.routes) {
+      html += sectionWrap("routes", "Routes to loved ones", !g.routes.length
+        ? `<div class="notice">No loved-one destinations were entered. Add named postcodes or towns in the Builder tab to generate custom walking and driving route maps.</div>`
+        : g.routes.map((rt) => `
+            <div style="padding-bottom:28px;margin-bottom:28px;border-bottom:1px solid var(--line-subtle)">
+              <h3 style="margin-top:0">${escapeHtml(rt.dest.customName)} (${escapeHtml(rt.dest.label)})</h3>
+              <p class="field-hint" style="margin-bottom:14px">
+                Walking distance: <strong>${rt.walking.distMi} miles</strong>. Adult pace: ${escapeHtml(rt.walking.adultWalkTime)}. Family pace: ${escapeHtml(rt.walking.familyWalkTime)}.
+              </p>
+              <div class="map-grid">
+                ${rt.walkingMap ? `<figure class="map-figure"><img src="${rt.walkingMap}" alt="Walking route"><figcaption><span>Walking route (avoids motorways)</span><span class="tabular">${rt.walking.distMi} mi</span></figcaption></figure>` : ""}
+                ${rt.drivingMap ? `<figure class="map-figure"><img src="${rt.drivingMap}" alt="Driving route"><figcaption><span>Driving route</span><span class="tabular">${rt.driving.distMi} mi, ${escapeHtml(rt.driving.driveTime)}</span></figcaption></figure>` : ""}
+              </div>
+              ${rt.walking.stopovers && rt.walking.stopovers.length ? `
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Stage</th><th>Distance</th><th>Suggested stopover area</th></tr></thead>
+                    <tbody>${rt.walking.stopovers.map((s) => `<tr><td><strong>${escapeHtml(s.day)}</strong></td><td>${escapeHtml(s.cumMiles)}</td><td>${escapeHtml(s.note)}</td></tr>`).join("")}</tbody>
+                  </table>
+                </div>
+              ` : ""}
+            </div>
+          `).join("")
+      );
+    }
+
+    if (config.sections.weather) {
+      html += sectionWrap("weather", "Local weather profile and 10-year extremes", `
+        ${g.weather ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>10-year local metric</th><th>Recorded value</th><th>Date or period</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Highest daily temperature</strong></td><td>${g.weather.maxTempC} °C</td><td>${g.weather.maxTempDate}</td></tr>
+                <tr><td><strong>Lowest daily temperature</strong></td><td>${g.weather.minTempC} °C</td><td>${g.weather.minTempDate}</td></tr>
+                <tr><td><strong>Wettest single day</strong></td><td>${g.weather.maxRainMm} mm</td><td>${g.weather.maxRainDate}</td></tr>
+                <tr><td><strong>Strongest wind speed</strong></td><td>${g.weather.maxWindMph} mph</td><td>${g.weather.maxWindDate}</td></tr>
+                <tr><td><strong>Average rainfall and frost days</strong></td><td>${g.weather.avgAnnualRainMm} mm / ${g.weather.avgFrostDaysPerYear} frost days per year</td><td>${g.weather.periodStart} to ${g.weather.periodEnd}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="notice">Open-Meteo weather archive was disabled or unavailable.</div>`}
+      `);
+    }
+
+    if (config.sections.checklists) {
+      html += sectionWrap("checklists", "Preparedness checklists", `
+        <div class="notice" style="margin-bottom:20px">
+          <div class="notice-title">Household planning tips (British Red Cross 72-hour guide)</div>
+          <ul style="margin:6px 0 0;padding-left:18px">${window.HEB.DATA.RED_CROSS_PLAN_TIPS.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>
+        </div>
+        <div class="reading-grid">
+          ${window.HEB.DATA.CHECKLISTS.map((cl) => `
+            <div class="reading-item">
+              <h3>${escapeHtml(cl.title)}</h3>
+              <ul>${cl.items.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</ul>
+            </div>
+          `).join("")}
+        </div>
+      `);
+    }
+
+    // Section 12: Data Source URLs (Positioned right before Printable Extras!)
+    if (config.sections.dataSourcesList) {
+      const srcList = g.activeSourceObjects || [];
+      html += sectionWrap("dataSourcesList", "Data sources and reference URLs", `
+        <p class="block-desc">All information in this handbook was assembled locally from the following public UK data sources and official reference publications.</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Source</th><th>Type</th><th>URL</th></tr></thead>
+            <tbody>
+              ${srcList.map((ds) => `
+                <tr>
+                  <td><strong>${escapeHtml(ds.name)}</strong></td>
+                  <td>${escapeHtml(ds.kind)}</td>
+                  <td style="word-break:break-all"><a href="${escapeHtml(ds.url)}" target="_blank" rel="noopener" style="color:var(--ink)">${escapeHtml(ds.url)}</a></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `);
+    }
+
+    if (config.sections.extras) {
+      html += sectionWrap("extras", "Printable fridge sheet and wallet cards", `
+        <div class="notice">
+          <div class="notice-title">Included in A4 PDF export</div>
+          Your downloaded PDF includes a 1-page Fridge Quick-Reference Sheet (pre-filled with your local numbers and FM frequencies plus blank write-in lines for utility shut-offs and meeting points) and 4 cut-out Wallet Emergency Cards.
+        </div>
+      `);
+    }
+
+    container.innerHTML = html;
+    const rb = $("previewRebuildBtn");
+    if (rb) rb.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      generateGuide(true);
+    });
+    $("pvOpenStudioBtn").addEventListener("click", () => switchView("studio"));
+    $("pvQuickPdfBtn").addEventListener("click", handlePdfExport);
+  }
+
+  function sectionWrap(id, title, bodyHtml) {
+    return `
+      <section class="preview-section" id="sec-${id}">
+        <h2>${escapeHtml(title)}</h2>
+        ${bodyHtml}
+      </section>
+    `;
+  }
+
+  // =========================================================================
+  // 4. PDF COVER STUDIO
+  // =========================================================================
+  function renderCoverStudio() {
+    const cov = config.cover;
+    $("coverEnabledToggle").checked = !!cov.enabled;
+    $("coverSettingsGroup").classList.toggle("hidden", !cov.enabled);
+
+    $("coverTitleInput").value = cov.title || "";
+    $("coverSubtitleInput").value = cov.subtitle || "";
+
+    document.querySelectorAll("button[data-graphic-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.graphicMode === cov.graphicMode);
+    });
+
+    $("graphicPickerWrap").classList.toggle("hidden", cov.graphicMode === "none");
+    $("logoControlsWrap").classList.toggle("hidden", cov.graphicMode !== "logo");
+    $("fullpageControlsWrap").classList.toggle("hidden", cov.graphicMode !== "fullpage");
+
+    const list = cov.graphicMode === "fullpage" ? window.HEB.GRAPHICS.BUILTIN_FULLPAGE : window.HEB.GRAPHICS.BUILTIN_LOGOS;
+    const selectedId = cov.graphicMode === "fullpage" ? cov.fullPageGraphicId : cov.logoGraphicId;
+    const picker = $("builtinGraphicGrid");
+
+    let pickerHtml = list.map((g) => `
+      <button type="button" class="graphic-option ${selectedId === g.id ? "selected" : ""}" data-select-graphic="${g.id}">
+        <span class="graphic-thumb"><img src="${window.HEB.GRAPHICS.getAssetDataUrl(g.id)}" alt="${escapeHtml(g.name)}"></span>
+        <span>${escapeHtml(g.name)}</span>
+      </button>
+    `).join("");
+
+    if (cov.customImageDataUrl) {
+      pickerHtml += `
+        <button type="button" class="graphic-option ${selectedId === "custom" ? "selected" : ""}" data-select-graphic="custom">
+          <span class="graphic-thumb"><img src="${cov.customImageDataUrl}" alt="Custom upload"></span>
+          <span>${escapeHtml(cov.customImageName || "Uploaded")}</span>
+        </button>
+      `;
+    }
+    $("removeCustomGraphicBtn").classList.toggle("hidden", !cov.customImageDataUrl);
+    picker.innerHTML = pickerHtml;
+
+    picker.querySelectorAll("button[data-select-graphic]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (cov.graphicMode === "fullpage") cov.fullPageGraphicId = btn.dataset.selectGraphic;
+        else cov.logoGraphicId = btn.dataset.selectGraphic;
+        persist(false);
+        renderCoverStudio();
+      });
+    });
+
+    document.querySelectorAll("button[data-logo-pos]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.logoPos === cov.logoPosition);
+    });
+
+    $("logoSizeSlider").value = cov.logoSizeMm || 34;
+    $("logoSizeValue").textContent = `${cov.logoSizeMm || 34} mm`;
+
+    $("fullPageOpacitySlider").value = cov.fullPageOpacity || 18;
+    $("fullPageOpacityValue").textContent = `${cov.fullPageOpacity || 18}%`;
+
+    $("includeDateToggle").checked = !!config.pdf.includeCreationDate;
+    $("includePageNumToggle").checked = !!config.pdf.includePageNumbers;
+    $("includeCoverPageNumToggle").checked = !!config.pdf.includeCoverPageNumber;
+
+    // Show cover page number toggle only when both Cover Page and Page Numbers are enabled (preserves value when hidden)
+    $("coverPageNumRow").classList.toggle("hidden", !(cov.enabled && config.pdf.includePageNumbers));
+
+    $("studioExportPdfBtn").disabled = !guideData;
+    $("studioNoGuideNotice").classList.toggle("hidden", !!guideData);
+
+    renderLiveA4CoverPreview();
+  }
+
+  function renderLiveA4CoverPreview() {
+    const stage = $("a4LivePreview");
+    const cov = config.cover;
+
+    if (!cov.enabled) {
+      stage.innerHTML = `
+        <div class="a4-disabled-state">
+          <strong>Cover page turned off</strong>
+          <p style="font-size:var(--text-sm);margin:8px 0 0">Your cover title, graphic, position, and opacity settings are preserved if you turn the cover page back on.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const locLabel = guideData
+      ? guideData.home.label
+      : ((config.locationQuery || "").trim() || "RG30 2SY, Reading (Sample)");
+    const dateStr = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const imgUrl = cov.graphicMode !== "none"
+      ? window.HEB.GRAPHICS.getGraphicDataUrl(
+          cov.graphicMode,
+          cov.graphicMode === "fullpage" ? cov.fullPageGraphicId : cov.logoGraphicId,
+          cov.customImageDataUrl
+        )
+      : "";
+
+    const logoPx = Math.round((cov.logoSizeMm || 34) * 1.75);
+    // Fix: top-left, top-center, AND top-right all clear the logo height cleanly so title never overlaps!
+    const isTopLogo = cov.graphicMode === "logo" && (
+      cov.logoPosition === "top-left" ||
+      cov.logoPosition === "top-center" ||
+      cov.logoPosition === "top-right"
+    );
+    const topPad = isTopLogo ? `${logoPx + 24}px` : "22px";
+
+    const showCoverPgNum = config.pdf.includePageNumbers && config.pdf.includeCoverPageNumber;
+    const footerRightParts = [];
+    if (config.pdf.includeCreationDate) footerRightParts.push(`Created ${dateStr}`);
+    if (showCoverPgNum) footerRightParts.push("Page 1");
+
+    const qjItems = [
+      { q: "Something just happened?", sec: "first10", pg: showCoverPgNum ? 3 : 2 },
+      { q: "Local help and numbers", sec: "localDirectory", pg: showCoverPgNum ? 6 : 5 },
+      { q: "Getting to loved ones", sec: "routes", pg: showCoverPgNum ? 12 : 11 }
+    ].filter((c) => !!config.sections[c.sec]);
+
+    stage.innerHTML = `
+      <div class="a4-paper">
+        <div class="a4-binding-stripe"></div>
+        ${cov.graphicMode === "fullpage" && imgUrl ? `<img class="a4-fullbg" src="${imgUrl}" style="opacity:${(cov.fullPageOpacity || 18) / 100}" alt="">` : ""}
+        ${cov.graphicMode === "logo" && imgUrl ? `<div class="a4-logo-layer pos-${cov.logoPosition}" style="width:${logoPx}px;height:${logoPx}px"><img src="${imgUrl}" alt="Cover logo"></div>` : ""}
+        <div class="a4-content">
+          <div style="padding-top:${topPad}">
+            <h2 class="a4-title">${escapeHtml(cov.title || "Household Emergency Book")}</h2>
+            ${cov.subtitle ? `<p class="a4-subtitle">${escapeHtml(cov.subtitle)}</p>` : ""}
+            <div class="a4-loc-box">
+              <div class="a4-loc-val">${escapeHtml(locLabel)}</div>
+            </div>
+            ${qjItems.length ? `
+              <div class="a4-quickjump" style="grid-template-columns:repeat(${qjItems.length}, 1fr)">
+                ${qjItems.map((c) => `<div class="a4-qj-card"><div class="a4-qj-q">${escapeHtml(c.q)}</div><div class="a4-qj-p">p. ${c.pg}</div></div>`).join("")}
+              </div>
+            ` : ""}
+          </div>
+          <div class="a4-footer">
+            <span>999 / 112 · NHS 111 · Power 105</span>
+            <span>${escapeHtml(footerRightParts.join(" · "))}</span>
+          </div>
+        </div>
+      </div>
+      <div class="a4-caption">A4 portrait preview (210 × 297 mm). ${showCoverPgNum ? "Cover page numbered as Page 1." : "No page number on cover."}</div>
+    `;
+  }
+
+  async function handlePdfExport() {
+    if (!guideData) return;
+    if (guideDirty && !isGenerating) {
+      await generateGuide(false, true);
+    }
+    const btns = [$("studioExportPdfBtn"), $("exportFromSummaryBtn"), $("pvQuickPdfBtn")].filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; b.dataset.prev = b.textContent; b.textContent = "Generating PDF..."; });
+    try {
+      await window.HEB.PDF.exportPdfBook(guideData, config);
+    } catch (err) {
+      alert("PDF export failed: " + (err.message || err));
+    } finally {
+      btns.forEach((b) => { b.disabled = false; b.textContent = b.dataset.prev || "Download A4 PDF"; });
+    }
+  }
+
+  // =========================================================================
+  // 5. SETTINGS VIEW
+  // =========================================================================
+  function renderSettings() {
+    applyTheme();
+    const list = $("dataSourcesList");
+    const allEnabled = window.HEB.DATA.DATA_SOURCES.every((d) => !!config.dataSources[d.id]);
+    $("selectAllSourcesToggle").checked = allEnabled;
+
+    list.innerHTML = window.HEB.DATA.DATA_SOURCES.map((ds) => {
+      const on = !!config.dataSources[ds.id];
+      return `
+        <div class="toggle-row ${on ? "" : "is-off"}">
+          <div>
+            <div class="toggle-row-title">${escapeHtml(ds.name)}<span class="toggle-row-meta">${escapeHtml(ds.kind)}</span></div>
+            <p class="toggle-row-desc">${escapeHtml(ds.desc)}</p>
+          </div>
+          <label class="switch" aria-label="Toggle ${escapeHtml(ds.name)}">
+            <input type="checkbox" data-source-toggle="${ds.id}" ${on ? "checked" : ""}>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      `;
+    }).join("");
+
+    list.querySelectorAll("input[data-source-toggle]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        config.dataSources[cb.dataset.sourceToggle] = cb.checked;
+        persist(true);
+        renderSettings();
+        updateSummaryPanel();
+      });
+    });
+  }
+
+  // =========================================================================
+  // 6. EVENT WIRING & INIT
+  // =========================================================================
+  function bindEvents() {
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    $("quickThemeBtn").addEventListener("click", () => {
+      config.theme = config.theme === "dark" ? "light" : "dark";
+      persist(false);
+      applyTheme();
+    });
+
+    $("modePostcodeBtn").addEventListener("click", () => {
+      config.locationMode = "postcode";
+      persist(true);
+      renderBuilder();
+    });
+    $("modeTownBtn").addEventListener("click", () => {
+      config.locationMode = "town";
+      persist(true);
+      renderBuilder();
+    });
+    $("locationInput").addEventListener("input", (e) => {
+      config.locationQuery = e.target.value;
+      persist(true);
+      updateSummaryPanel();
+    });
+    $("locationInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") generateGuide();
+    });
+
+    $("sectionsAllBtn").addEventListener("click", () => {
+      window.HEB.DATA.SECTIONS.forEach((s) => { config.sections[s.id] = true; });
+      persist(true, true);
+      renderBuilder();
+    });
+    $("sectionsCoreBtn").addEventListener("click", () => {
+      const core = new Set(["first10", "firstAid", "localDirectory", "hazards", "procedures"]);
+      window.HEB.DATA.SECTIONS.forEach((s) => { config.sections[s.id] = core.has(s.id); });
+      persist(true, true);
+      renderBuilder();
+    });
+
+    $("addLovedOneBtn").addEventListener("click", () => {
+      config.lovedOnes.push({ id: "lv_" + Date.now() + "_" + Math.floor(Math.random() * 999), name: "", query: "" });
+      persist(true);
+      renderLovedOnesList();
+      updateSummaryPanel();
+    });
+    $("includeDrivingToggle").addEventListener("change", (e) => {
+      config.includeDrivingRoutes = e.target.checked;
+      persist(true);
+    });
+
+    $("generateGuideBtn").addEventListener("click", () => generateGuide(false));
+    $("generateGuideBottomBtn").addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      generateGuide(false);
+    });
+    $("openPreviewFromSummaryBtn").addEventListener("click", () => switchView("preview"));
+    $("exportFromSummaryBtn").addEventListener("click", handlePdfExport);
+
+    $("coverEnabledToggle").addEventListener("change", (e) => {
+      config.cover.enabled = e.target.checked;
+      persist(false);
+      renderCoverStudio();
+    });
+    $("coverTitleInput").addEventListener("input", (e) => {
+      config.cover.title = e.target.value;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+    $("coverSubtitleInput").addEventListener("input", (e) => {
+      config.cover.subtitle = e.target.value;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    document.querySelectorAll("button[data-graphic-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        config.cover.graphicMode = btn.dataset.graphicMode;
+        persist(false);
+        renderCoverStudio();
+      });
+    });
+
+    document.querySelectorAll("button[data-logo-pos]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        config.cover.logoPosition = btn.dataset.logoPos;
+        persist(false);
+        renderCoverStudio();
+      });
+    });
+
+    $("logoSizeSlider").addEventListener("input", (e) => {
+      config.cover.logoSizeMm = parseInt(e.target.value, 10) || 34;
+      $("logoSizeValue").textContent = `${config.cover.logoSizeMm} mm`;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    $("fullPageOpacitySlider").addEventListener("input", (e) => {
+      config.cover.fullPageOpacity = parseInt(e.target.value, 10) || 18;
+      $("fullPageOpacityValue").textContent = `${config.cover.fullPageOpacity}%`;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    $("customGraphicUpload").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        config.cover.customImageDataUrl = String(reader.result || "");
+        config.cover.customImageName = file.name.slice(0, 18);
+        if (config.cover.graphicMode === "fullpage") config.cover.fullPageGraphicId = "custom";
+        else config.cover.logoGraphicId = "custom";
+        persist(false);
+        renderCoverStudio();
+      };
+      reader.readAsDataURL(file);
+    });
+
+    $("removeCustomGraphicBtn").addEventListener("click", () => {
+      config.cover.customImageDataUrl = "";
+      config.cover.customImageName = "";
+      if (config.cover.logoGraphicId === "custom") config.cover.logoGraphicId = "logo-civic-shield";
+      if (config.cover.fullPageGraphicId === "custom") config.cover.fullPageGraphicId = "full-topo-contours";
+      const fileInp = $("customGraphicUpload");
+      if (fileInp) fileInp.value = "";
+      persist(false);
+      renderCoverStudio();
+    });
+
+    $("includeDateToggle").addEventListener("change", (e) => {
+      config.pdf.includeCreationDate = e.target.checked;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    $("includePageNumToggle").addEventListener("change", (e) => {
+      config.pdf.includePageNumbers = e.target.checked;
+      persist(false);
+      renderCoverStudio();
+    });
+
+    $("includeCoverPageNumToggle").addEventListener("change", (e) => {
+      config.pdf.includeCoverPageNumber = e.target.checked;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    $("studioExportPdfBtn").addEventListener("click", handlePdfExport);
+
+    $("themeLightBtn").addEventListener("click", () => { config.theme = "light"; persist(false); applyTheme(); });
+    $("themeDarkBtn").addEventListener("click", () => { config.theme = "dark"; persist(false); applyTheme(); });
+
+    $("selectAllSourcesToggle").addEventListener("change", (e) => {
+      const val = e.target.checked;
+      window.HEB.DATA.DATA_SOURCES.forEach((ds) => { config.dataSources[ds.id] = val; });
+      persist(true);
+      renderSettings();
+      updateSummaryPanel();
+    });
+
+    $("exportConfigBtn").addEventListener("click", () => window.HEB.STATE.exportConfigJson(config));
+    $("importConfigInput").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        config = await window.HEB.STATE.importConfigJson(file);
+        persist(true);
+        applyTheme();
+        renderBuilder();
+        renderCoverStudio();
+        renderSettings();
+        alert("Configuration imported successfully.");
+      } catch (err) {
+        alert(err.message);
+      }
+      e.target.value = "";
+    });
+
+    $("clearAllDataBtn").addEventListener("click", () => {
+      if (!confirm("Reset all saved locations, cover preferences, and settings on this browser?")) return;
+      window.HEB.STATE.clearSavedConfig();
+      config = window.HEB.STATE.createDefaultConfig();
+      guideData = null;
+      guideDirty = false;
+      applyTheme();
+      renderBuilder();
+      renderCoverStudio();
+      renderSettings();
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    applyTheme();
+    bindEvents();
+    renderBuilder();
+    renderCoverStudio();
+    renderSettings();
+  });
+})();

@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UK Emergency Book</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13.5' fill='%23ffffff' stroke='%23111418' stroke-width='2.5'/%3E%3Cpolygon points='16,4.5 19.6,16 16,13.6 12.4,16' fill='%23c41e1a'/%3E%3Cpolygon points='16,27.5 19.6,16 16,18.4 12.4,16' fill='%23111418'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff' stroke='%23111418' stroke-width='1.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-compass" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+          <circle cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" stroke-width="2.2"/>
+          <line x1="16" y1="2.5" x2="16" y2="5.5" stroke="currentColor" stroke-width="1.6"/>
+          <line x1="16" y1="26.5" x2="16" y2="29.5" stroke="currentColor" stroke-width="1.6"/>
+          <line x1="2.5" y1="16" x2="5.5" y2="16" stroke="currentColor" stroke-width="1.6"/>
+          <line x1="26.5" y1="16" x2="29.5" y2="16" stroke="currentColor" stroke-width="1.6"/>
+          <polygon points="16,5.5 19.5,16 16,13.8 12.5,16" fill="var(--accent)"/>
+          <polygon points="16,26.5 19.5,16 16,18.2 12.5,16" fill="currentColor"/>
+          <circle cx="16" cy="16" r="1.9" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.4"/>
+        </svg>
+        <span class="brand-wordmark">UK Emergency Book</span>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary">
+        <button type="button" class="nav-tab active" data-view="builder">Builder</button>
+        <button type="button" class="nav-tab" data-view="preview">Preview</button>
+        <button type="button" class="nav-tab" data-view="studio">Cover &amp; PDF</button>
+        <button type="button" class="nav-tab" data-view="settings">Settings</button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="quickThemeBtn">Dark mode</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- ===================================================================
+         VIEW 1: BUILDER
+         =================================================================== -->
+    <section class="view-panel active" id="view-builder">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Build your household emergency book</h1>
+          <p class="page-intro">Enter a UK postcode or town to assemble a printable A4 handbook with local maps, emergency numbers, first aid, and walking routes. Everything runs locally on your computer.</p>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div>
+          <!-- Starting Location -->
+          <div class="block">
+            <div class="block-head">
+              <h2 class="block-title">Starting location</h2>
+              <div class="segmented" role="group" aria-label="Location input mode">
+                <button type="button" class="segmented-btn active" id="modePostcodeBtn">UK postcode</button>
+                <button type="button" class="segmented-btn" id="modeTownBtn">City or town</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="locationInput">UK postcode or town</label>
+              <input type="text" id="locationInput" class="input postcode-input" placeholder="e.g. RG30 2SY, WS13 8PE, EH1 1YZ" autocomplete="postal-code">
+              <p class="field-hint" id="locationHint">Enter any UK postcode to look up local services, council details, and nearby hazards.</p>
+            </div>
+          </div>
+
+          <!-- Sections to Include -->
+          <div class="block">
+            <div class="block-head">
+              <h2 class="block-title">Sections to include</h2>
+              <div style="display:flex;gap:14px">
+                <button type="button" class="btn-link" id="sectionsAllBtn">Select all</button>
+                <button type="button" class="btn-link" id="sectionsCoreBtn">Core only</button>
+              </div>
+            </div>
+            <div class="toggle-list" id="sectionToggleGrid"></div>
+          </div>
+
+          <!-- Loved Ones & Routes -->
+          <div class="block" id="lovedOnesPanel">
+            <div class="block-head">
+              <h2 class="block-title">Loved ones and rally points</h2>
+              <button type="button" class="btn" id="addLovedOneBtn">Add destination</button>
+            </div>
+            <div class="toggle-row" style="border-top:1px solid var(--line-subtle);margin-bottom:4px">
+              <div>
+                <div class="toggle-row-title">Include driving routes as well</div>
+                <p class="toggle-row-desc">Motorway-free walking routes with pace estimates are included by default.</p>
+              </div>
+              <label class="switch" aria-label="Include driving routes as well">
+                <input type="checkbox" id="includeDrivingToggle">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="loved-list" id="lovedOnesList"></div>
+          </div>
+
+          <!-- Bottom Build Action -->
+          <div class="block" style="padding-top:8px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+              <p class="field-hint" style="margin:0">Ready to assemble your local maps, contacts, and guidance?</p>
+              <button type="button" class="btn btn-primary" id="generateGuideBottomBtn">Build emergency guide</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sticky Summary Sidebar -->
+        <aside class="summary-rail">
+          <h2>Handbook summary</h2>
+          <ul class="summary-list">
+            <li><span class="summary-key">Starting point</span><span class="summary-val" id="sumLocation">Not set</span></li>
+            <li><span class="summary-key">Sections</span><span class="summary-val" id="sumSections">13 of 13</span></li>
+            <li><span class="summary-key">Loved-one routes</span><span class="summary-val" id="sumRoutes">0 destinations</span></li>
+            <li><span class="summary-key">Data sources</span><span class="summary-val" id="sumSources">13 of 13 active</span></li>
+          </ul>
+
+          <div class="notice notice-accent hidden" id="builderError" style="margin-bottom:16px"></div>
+
+          <div class="summary-actions">
+            <button type="button" class="btn btn-primary btn-block" id="generateGuideBtn">Build emergency guide</button>
+            <div class="summary-secondary-links">
+              <button type="button" class="btn-link" id="openPreviewFromSummaryBtn" disabled>Open preview</button>
+              <button type="button" class="btn-link" id="exportFromSummaryBtn" disabled>Download A4 PDF</button>
+            </div>
+          </div>
+
+          <ul class="fetch-log hidden" id="fetchLogList"></ul>
+
+          <p class="summary-note">
+            No accounts, tracking, or servers. Only coordinates and postcodes are sent to the public UK services enabled in Settings.
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         VIEW 2: PREVIEW
+         =================================================================== -->
+    <section class="view-panel" id="view-preview">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Guide preview</h1>
+          <p class="page-intro">Check your local maps, emergency directory, hazard rings, and walking routes before downloading the printable PDF.</p>
+        </div>
+      </div>
+      <div class="notice hidden" id="previewFetchLogWrap" style="margin-bottom:24px">
+        <div class="notice-title">Building your local emergency guide</div>
+        <ul class="fetch-log" id="previewFetchLogList" style="margin-top:8px;padding-top:8px"></ul>
+      </div>
+      <div id="previewContainer"></div>
+    </section>
+
+    <!-- ===================================================================
+         VIEW 3: COVER & PDF
+         =================================================================== -->
+    <section class="view-panel" id="view-studio">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Cover and PDF layout</h1>
+          <p class="page-intro">Choose your cover title, print-ready emblem or semi-transparent artwork, creation date stamp, and page numbering.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="studioExportPdfBtn" disabled>Download A4 PDF</button>
+      </div>
+
+      <div class="notice hidden" id="studioNoGuideNotice" style="margin-bottom:24px">
+        Build your guide in the Builder tab first to enable PDF download. You can still configure your cover settings below.
+      </div>
+
+      <div class="studio-grid">
+        <div>
+          <div class="block">
+            <div class="block-head">
+              <h2 class="block-title">Cover page</h2>
+              <label class="switch" aria-label="Include cover page">
+                <input type="checkbox" id="coverEnabledToggle" checked>
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div id="coverSettingsGroup">
+              <div class="field">
+                <label class="field-label" for="coverTitleInput">Cover title</label>
+                <input type="text" id="coverTitleInput" class="input" placeholder="Household Emergency Book">
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="coverSubtitleInput">Subtitle (optional)</label>
+                <input type="text" id="coverSubtitleInput" class="input" placeholder="Local maps, critical numbers, first aid, and family routes.">
+              </div>
+
+              <div class="field">
+                <span class="field-label">Cover graphic</span>
+                <div>
+                  <div class="segmented" role="group" aria-label="Cover graphic style">
+                    <button type="button" class="segmented-btn" data-graphic-mode="none">None</button>
+                    <button type="button" class="segmented-btn active" data-graphic-mode="logo">Logo</button>
+                    <button type="button" class="segmented-btn" data-graphic-mode="fullpage">Full-page graphic</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="graphicPickerWrap" style="margin-top:18px">
+                <div class="field">
+                  <span class="field-label">Built-in print artwork or custom upload</span>
+                  <div class="graphic-grid" id="builtinGraphicGrid"></div>
+                </div>
+
+                <div class="field" style="margin-top:14px">
+                  <div class="field-label">
+                    <label for="customGraphicUpload">Upload image (PNG, JPG, or SVG)</label>
+                    <button type="button" class="btn-link btn-link-danger hidden" id="removeCustomGraphicBtn">Remove uploaded graphic</button>
+                  </div>
+                  <input type="file" id="customGraphicUpload" class="input" accept="image/png,image/jpeg,image/svg+xml">
+                </div>
+              </div>
+
+              <div id="logoControlsWrap" style="margin-top:20px;padding-top:18px;border-top:1px solid var(--line-subtle)">
+                <div class="field">
+                  <span class="field-label">Logo position</span>
+                  <div class="position-matrix">
+                    <button type="button" class="pos-btn" data-logo-pos="top-left">Top left</button>
+                    <button type="button" class="pos-btn" data-logo-pos="top-center">Top centre</button>
+                    <button type="button" class="pos-btn active" data-logo-pos="top-right">Top right</button>
+                    <button type="button" class="pos-btn" data-logo-pos="bottom-left">Bottom left</button>
+                    <button type="button" class="pos-btn" data-logo-pos="center">Centre</button>
+                    <button type="button" class="pos-btn" data-logo-pos="bottom-right">Bottom right</button>
+                  </div>
+                </div>
+                <div class="field" style="margin-top:16px">
+                  <label class="field-label" for="logoSizeSlider"><span>Logo size</span><span class="tabular" id="logoSizeValue">34 mm</span></label>
+                  <input type="range" id="logoSizeSlider" class="range-input" min="18" max="60" step="2" value="34">
+                </div>
+              </div>
+
+              <div id="fullpageControlsWrap" class="hidden" style="margin-top:20px;padding-top:18px;border-top:1px solid var(--line-subtle)">
+                <div class="field">
+                  <label class="field-label" for="fullPageOpacitySlider">
+                    <span>Graphic opacity</span>
+                    <span class="tabular" id="fullPageOpacityValue">18%</span>
+                  </label>
+                  <input type="range" id="fullPageOpacitySlider" class="range-input" min="5" max="45" step="1" value="18">
+                  <p class="field-hint">Capped at 45% opacity so your cover title and postcode stay easy to read when printed.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="block">
+            <div class="block-head">
+              <h2 class="block-title">Dates and page numbers</h2>
+            </div>
+            <div class="toggle-list">
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-row-title">Include creation date</div>
+                  <p class="toggle-row-desc">Prints the generation date on the front cover and in every page footer so readers know how current the guide is.</p>
+                </div>
+                <label class="switch" aria-label="Include creation date">
+                  <input type="checkbox" id="includeDateToggle" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-row-title">Include page numbers</div>
+                  <p class="toggle-row-desc">Adds page numbers to interior footers and the table of contents.</p>
+                </div>
+                <label class="switch" aria-label="Include page numbers">
+                  <input type="checkbox" id="includePageNumToggle" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="toggle-row" id="coverPageNumRow">
+                <div>
+                  <div class="toggle-row-title">Include page number on cover page</div>
+                  <p class="toggle-row-desc">Optional. When turned on, the cover page is numbered Page 1 and interior pages start at Page 2.</p>
+                </div>
+                <label class="switch" aria-label="Include page number on cover page">
+                  <input type="checkbox" id="includeCoverPageNumToggle">
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sticky Live A4 Cover Preview -->
+        <aside class="a4-rail">
+          <div class="a4-stage" id="a4LivePreview"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         VIEW 4: SETTINGS
+         =================================================================== -->
+    <section class="view-panel" id="view-settings">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Settings</h1>
+          <p class="page-intro">Choose your display theme, control which public UK data sources are queried, or back up your saved setup.</p>
+        </div>
+      </div>
+
+      <div class="settings-stack">
+        <div class="block">
+          <div class="block-head">
+            <h2 class="block-title">About</h2>
+          </div>
+          <p class="block-desc">
+            UK Emergency Book is a free, open-source local tool for creating printable household emergency handbooks. View the source code or download updates on GitHub:
+            <a href="https://github.com/nigelgrace/household-emergency-book" target="_blank" rel="noopener" style="color:var(--ink);font-weight:600;text-underline-offset:3px">github.com/nigelgrace/household-emergency-book</a>
+          </p>
+        </div>
+
+        <div class="block">
+          <div class="block-head">
+            <h2 class="block-title">Appearance</h2>
+            <div class="segmented" role="group" aria-label="Theme">
+              <button type="button" class="segmented-btn active" id="themeLightBtn">Light</button>
+              <button type="button" class="segmented-btn" id="themeDarkBtn">Dark</button>
+            </div>
+          </div>
+          <p class="block-desc">Exported PDF books always render on print-ready white A4 paper regardless of screen theme.</p>
+        </div>
+
+        <div class="block">
+          <div class="block-head">
+            <h2 class="block-title">Saved configuration</h2>
+          </div>
+          <p class="block-desc">Your locations, cover preferences, and settings save automatically in this browser. Export a small JSON file to update your handbook next year.</p>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn" id="exportConfigBtn">Export config (.json)</button>
+            <label class="btn" style="cursor:pointer">
+              Import config (.json)
+              <input type="file" id="importConfigInput" accept="application/json" style="display:none">
+            </label>
+            <button type="button" class="btn-link btn-link-danger" id="clearAllDataBtn" style="margin-left:8px">Clear all saved data</button>
+          </div>
+        </div>
+
+        <div class="block">
+          <div class="block-head">
+            <h2 class="block-title">Public UK data sources</h2>
+            <div style="display:flex;align-items:center;gap:10px">
+              <label for="selectAllSourcesToggle" style="font-size:var(--text-sm);font-weight:600;cursor:pointer">Select all</label>
+              <label class="switch" aria-label="Select all data sources">
+                <input type="checkbox" id="selectAllSourcesToggle" checked>
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+          <div class="toggle-list" id="dataSourcesList"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <span>UK Emergency Book. Free local utility, runs offline in your browser.</span>
+      <span class="tabular">Emergency: 999 or 112 · NHS: 111 · Power cut: 105</span>
+    </div>
+  </footer>
+
+  <script src="vendor/jspdf.umd.min.js" defer></script>
+  <script src="js/generated-assets.js" defer></script>
+  <script src="js/data-uk.js" defer></script>
+  <script src="js/graphics.js" defer></script>
+  <script src="js/services.js" defer></script>
+  <script src="js/maps.js" defer></script>
+  <script src="js/pdf-export.js" defer></script>
+  <script src="js/state.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
