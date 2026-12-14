@@ -66,10 +66,12 @@
             label: `${r.postcode}, ${r.admin_district || r.parish || r.region || "United Kingdom"}`,
             postcode: r.postcode,
             town: r.parish || r.admin_ward || r.admin_district || "",
+            ward: r.admin_ward || "",
             council: r.admin_district || r.admin_county || "",
             region: r.region || r.country || "",
             country: r.country || "England",
             nhsHa: r.nhs_ha || "",
+            pfa: r.pfa || "",
             lat: r.latitude,
             lon: r.longitude,
             isTownCentre: false,
@@ -121,7 +123,7 @@
       throw new Error(`Could not locate "${q}" in the UK. Please check the spelling.`);
     }
 
-    let council = "", region = "", country = "England", nhsHa = "", nearestPostcode = "";
+    let council = "", region = "", country = "England", nhsHa = "", nearestPostcode = "", ward = "", pfa = "";
     if (enabledSources.postcodesIo) {
       try {
         const rRes = await fetchWithTimeout(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&limit=1`, {}, 6000);
@@ -134,6 +136,8 @@
             country = r.country || "England";
             nhsHa = r.nhs_ha || "";
             nearestPostcode = r.postcode || "";
+            ward = r.admin_ward || "";
+            pfa = r.pfa || "";
           }
         }
       } catch (_) {}
@@ -144,10 +148,12 @@
       label: displayName,
       postcode: nearestPostcode ? `${nearestPostcode} (centre)` : "",
       town: townName,
+      ward,
       council: council || townName,
       region,
       country,
       nhsHa,
+      pfa,
       lat,
       lon,
       isTownCentre: true,
@@ -348,26 +354,84 @@
     };
   }
 
-  // Data.police.uk neighbourhood team
-  async function fetchPoliceNeighbourhood(lat, lon) {
-    const locRes = await fetchWithTimeout(`https://data.police.uk/api/locate-neighbourhood?q=${lat},${lon}`, {}, 9000);
-    if (!locRes.ok) throw new Error("Police.uk lookup unavailable for this location.");
-    const loc = await locRes.json();
-    if (!loc || !loc.force || !loc.neighbourhood) return null;
+  // Data.police.uk neighbourhood team (with CORS-safe Postcodes.io Police Force Area fallback)
+  function formatPoliceForceName(rawPfa, country) {
+    const val = (rawPfa || "").trim();
+    if (!val) {
+      if (/scotland/i.test(country || "")) return "Police Scotland";
+      if (/northern ireland/i.test(country || "")) return "Police Service of Northern Ireland";
+      return "";
+    }
+    if (/^scotland$/i.test(val)) return "Police Scotland";
+    if (/^northern ireland$/i.test(val)) return "Police Service of Northern Ireland";
+    if (/police|constabulary/i.test(val)) return val;
+    return `${val} Police`;
+  }
 
-    let detail = null;
+  async function fetchPoliceNeighbourhood(lat, lon, home) {
     try {
-      const detRes = await fetchWithTimeout(`https://data.police.uk/api/${loc.force}/${loc.neighbourhood}`, {}, 8000);
-      if (detRes.ok) detail = await detRes.json();
-    } catch (_) {}
+      const locRes = await fetchWithTimeout(`https://data.police.uk/api/locate-neighbourhood?q=${lat},${lon}`, {}, 7000);
+      if (locRes.ok) {
+        const loc = await locRes.json();
+        if (loc && loc.force && loc.neighbourhood) {
+          let detail = null;
+          try {
+            const detRes = await fetchWithTimeout(`https://data.police.uk/api/${loc.force}/${loc.neighbourhood}`, {}, 6000);
+            if (detRes.ok) detail = await detRes.json();
+          } catch (_) {}
+
+          return {
+            forceId: loc.force,
+            forceName: loc.force.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+            neighbourhoodId: loc.neighbourhood,
+            teamName: (detail && detail.name) || loc.neighbourhood,
+            url: (detail && detail.url_force) || `https://www.police.uk/pu/your-area/${loc.force}/${loc.neighbourhood}/`,
+            telephone: (detail && detail.contact_details && detail.contact_details.telephone) || "101 (non-emergency) / 999 (emergency)",
+            source: "Data.police.uk"
+          };
+        }
+      }
+    } catch (_) {
+      // Data.police.uk does not always send CORS headers for hosted static sites; fall back to Postcodes.io PFA.
+    }
+
+    let pfa = (home && home.pfa) || "";
+    let ward = (home && home.ward) || "";
+    let country = (home && home.country) || "";
+
+    if (!pfa) {
+      try {
+        const rRes = await fetchWithTimeout(`https://api.postcodes.io/postcodes?lon=${lon}&lat=${lat}&limit=1`, {}, 6000);
+        if (rRes.ok) {
+          const rJson = await rRes.json();
+          const r = rJson && rJson.result && rJson.result[0];
+          if (r) {
+            pfa = r.pfa || "";
+            if (!ward) ward = r.admin_ward || "";
+            if (!country) country = r.country || "";
+          }
+        }
+      } catch (_) {}
+    }
+
+    const forceName = formatPoliceForceName(pfa, country);
+    if (!forceName) {
+      throw new Error("Police.uk lookup unavailable for this location.");
+    }
+
+    const areaLabel = ward || (home && (home.town || home.council)) || "";
+    let url = "https://www.police.uk/";
+    if (/scotland/i.test(forceName)) url = "https://www.scotland.police.uk/";
+    else if (/northern ireland/i.test(forceName)) url = "https://www.psni.police.uk/";
 
     return {
-      forceId: loc.force,
-      forceName: loc.force.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      neighbourhoodId: loc.neighbourhood,
-      teamName: (detail && detail.name) || loc.neighbourhood,
-      url: (detail && detail.url_force) || `https://www.police.uk/pu/your-area/${loc.force}/${loc.neighbourhood}/`,
-      telephone: (detail && detail.contact_details && detail.contact_details.telephone) || "101 (non-emergency) / 999 (emergency)"
+      forceId: forceName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      forceName,
+      neighbourhoodId: "",
+      teamName: areaLabel ? `${areaLabel} local policing` : "Local neighbourhood policing",
+      url,
+      telephone: "101 (non-emergency) / 999 (emergency)",
+      source: "Postcodes.io"
     };
   }
 
