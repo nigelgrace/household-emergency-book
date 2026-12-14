@@ -1,41 +1,28 @@
 /* ==========================================================================
-   A4 PDF Book Export Engine (jsPDF — 100% Client-Side, Offline-Capable)
+   A4 / A5 PDF Book Export Engine (jsPDF — 100% Client-Side, Offline-Capable)
    Editorial Print Design: Butterick Practical Typography + Swiss Grid
-   Zero Pastel Box Spam · Greyscale Home-Printer Friendly · Two-Pass Pagination
+   Supports A4 & A5 Portrait, Duplex Margins, Ink-Saver Monochrome, Notes Pages
    ========================================================================== */
 
 (function () {
   window.HEB = window.HEB || {};
-
-  const PAGE_W = 210;
-  const PAGE_H = 297;
-  // Traditional book proportions: generous binding gutter & bottom margin
-  const ML = 22;
-  const MR = 18;
-  const MT = 22;
-  const MB = 24;
-  const CW = PAGE_W - ML - MR; // 170 mm measure
-  const COL_GUTTER = 8;
-  const COL_W = (CW - COL_GUTTER) / 2; // 81 mm two-column measure
-
-  // Print-safe monochrome-friendly palette (95% black/grey ink + restrained crimson)
-  const C = {
-    ink: [17, 20, 24],
-    body: [42, 47, 54],
-    muted: [96, 104, 114],
-    rule: [198, 204, 212],
-    ruleDark: [32, 36, 42],
-    crimson: [185, 28, 28],
-    white: [255, 255, 255]
-  };
 
   function formatCreationDate(dateObj) {
     const d = dateObj || new Date();
     return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   }
 
+  function formatReviewDate(dateObj) {
+    const d = new Date((dateObj || new Date()).getTime());
+    d.setFullYear(d.getFullYear() + 1);
+    return d.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  }
+
+  // B2: Normalize accented Latin characters (Welsh/Gaelic place names) before ASCII filtering
   function sanitizeText(str) {
     return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/\u2013|\u2014/g, "-")
@@ -43,36 +30,101 @@
       .replace(/\u2022/g, "*")
       .replace(/£/g, "GBP ")
       .replace(/°/g, " deg ")
-      .replace(/ŵ/g, "w")
       .replace(/−/g, "-")
       .replace(/[^\x20-\x7E\n]/g, "");
   }
 
-  async function buildPdfDocument(guideData, config, preparedCoverImg) {
+  function getOrderedEnabledSections(config) {
+    const map = new Map(window.HEB.DATA.SECTIONS.map((s) => [s.id, s]));
+    const order = Array.isArray(config.sectionOrder) && config.sectionOrder.length
+      ? config.sectionOrder
+      : window.HEB.DATA.SECTIONS.map((s) => s.id);
+    const out = [];
+    for (const id of order) {
+      if (map.has(id) && config.sections[id]) out.push(map.get(id));
+    }
+    for (const s of window.HEB.DATA.SECTIONS) {
+      if (config.sections[s.id] && !out.includes(s)) out.push(s);
+    }
+    return out;
+  }
+
+  async function buildPdfDocument(guideData, config, media) {
     const { jsPDF } = window.jspdf;
-    const creationDateStr = formatCreationDate(new Date(guideData.generatedAt || Date.now()));
-    const countCoverAsPage1 = !!(config.cover.enabled && config.pdf.includePageNumbers && config.pdf.includeCoverPageNumber);
+    const pdfCfg = config.pdf || {};
+    const isA5 = pdfCfg.pageSize === "a5";
+    const isDuplex = !!pdfCfg.duplexMargins;
+    const isMono = !!pdfCfg.monochrome;
+    const appVersion = window.HEB.VERSION || "1.1.0";
+
+    const PAGE_W = isA5 ? 148 : 210;
+    const PAGE_H = isA5 ? 210 : 297;
+    const INNER_M = isA5 ? 15 : 22;
+    const OUTER_M = isA5 ? 11 : 18;
+    const MT = isA5 ? 16 : 22;
+    const MB = isA5 ? 18 : 24;
+    const CW = PAGE_W - INNER_M - OUTER_M; // 170 mm (A4) or 122 mm (A5)
+    const COL_GUTTER = isA5 ? 5 : 8;
+    const COL_W = (CW - COL_GUTTER) / 2;
+
+    const SF = isA5 ? 0.85 : 1.0; // font scale
+    const SS = isA5 ? 0.80 : 1.0; // vertical spacing scale
+
+    const C = {
+      ink: [17, 20, 24],
+      body: [42, 47, 54],
+      muted: [96, 104, 114],
+      rule: [198, 204, 212],
+      ruleDark: [32, 36, 42],
+      crimson: isMono ? [17, 20, 24] : [185, 28, 28],
+      white: [255, 255, 255]
+    };
+
+    const createdObj = new Date(guideData.generatedAt || Date.now());
+    const creationDateStr = formatCreationDate(createdObj);
+    const reviewDateStr = formatReviewDate(createdObj);
+    const countCoverAsPage1 = !!(config.cover.enabled && pdfCfg.includePageNumbers && pdfCfg.includeCoverPageNumber);
+    const enabledSections = getOrderedEnabledSections(config);
 
     function runPass(tocMap) {
-      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: isA5 ? "a5" : "a4", compress: true });
       const sectionPages = {};
       const pageMeta = [];
       let y = MT;
       let curHeader = { title: "" };
+
+      function getMarginsForPage(pageNum) {
+        if (!isDuplex || pageNum % 2 === 1) {
+          return { ml: INNER_M, mr: OUTER_M };
+        }
+        return { ml: OUTER_M, mr: INNER_M };
+      }
+
+      function ml() {
+        return getMarginsForPage(doc.getNumberOfPages()).ml;
+      }
+
+      function mr() {
+        return getMarginsForPage(doc.getNumberOfPages()).mr;
+      }
 
       function registerPage(isCover, headerTitle) {
         pageMeta.push({ isCover: !!isCover, headerTitle: headerTitle || "" });
       }
 
       function drawRunningHeader(title) {
+        const left = ml();
+        const right = mr();
+        const hy = isA5 ? 10 : 13.5;
+        const hLineY = isA5 ? 11.8 : 15.5;
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(7.8);
+        doc.setFontSize(7.8 * SF);
         doc.setTextColor(...C.muted);
-        doc.text(sanitizeText(title || ""), ML, 13.5);
-        doc.text(sanitizeText(guideData.home.postcode || guideData.home.town || "UK"), PAGE_W - MR, 13.5, { align: "right" });
+        doc.text(sanitizeText(title || ""), left, hy);
+        doc.text(sanitizeText(guideData.home.postcode || guideData.home.town || "UK"), PAGE_W - right, hy, { align: "right" });
         doc.setDrawColor(...C.rule);
         doc.setLineWidth(0.25);
-        doc.line(ML, 15.5, PAGE_W - MR, 15.5);
+        doc.line(left, hLineY, PAGE_W - right, hLineY);
       }
 
       function newPage(headerTitle) {
@@ -80,7 +132,7 @@
         curHeader = { title: headerTitle || curHeader.title };
         registerPage(false, curHeader.title);
         drawRunningHeader(curHeader.title);
-        y = MT + 3;
+        y = MT + (isA5 ? 2 : 3);
       }
 
       function ensureSpace(neededMm) {
@@ -89,135 +141,158 @@
         }
       }
 
-      // Smart section start: flows on same page when ample space remains (prevents orphan half-blank pages!)
-      function startSection(headerTitle, minSpaceMm) {
+      // Smart section start: always fresh page for first section after Contents (B7)
+      function startSection(headerTitle, minSpaceMm, forceNewPage) {
+        if (forceNewPage) {
+          newPage(headerTitle);
+          return;
+        }
         const remaining = PAGE_H - MB - y;
         if (y <= MT + 8) {
           curHeader = { title: headerTitle };
           return;
         }
-        if (remaining < (minSpaceMm || 95)) {
+        if (remaining < (minSpaceMm || 95) * SS) {
           newPage(headerTitle);
         } else {
           curHeader = { title: headerTitle };
-          y += 10;
+          y += 10 * SS;
         }
       }
 
-      // Calm editorial chapter opener (serif title + quiet hairline, zero heavy red blocks)
       function drawChapterOpener(secId, title, subtitle) {
+        const left = ml();
+        const right = mr();
         curHeader = { title };
         sectionPages[secId] = doc.getNumberOfPages();
 
         doc.setDrawColor(...C.crimson);
         doc.setLineWidth(0.9);
-        doc.line(ML, y, ML + 18, y);
-        y += 6.5;
+        doc.line(left, y, left + (isA5 ? 14 : 18), y);
+        y += 6.5 * SS;
 
         doc.setFont("times", "bold");
-        doc.setFontSize(18);
+        doc.setFontSize(18 * SF);
         doc.setTextColor(...C.ink);
         const titleLines = doc.splitTextToSize(sanitizeText(title), CW);
-        doc.text(titleLines, ML, y);
-        y += titleLines.length * 7.2 + 1;
+        doc.text(titleLines, left, y);
+        y += titleLines.length * (7.2 * SS) + 1;
 
         if (subtitle) {
           doc.setFont("helvetica", "normal");
-          doc.setFontSize(9);
+          doc.setFontSize(9 * SF);
           doc.setTextColor(...C.muted);
-          const subLines = doc.splitTextToSize(sanitizeText(subtitle), CW - 8);
-          doc.text(subLines, ML, y);
-          y += subLines.length * 4.2 + 2.5;
+          const subLines = doc.splitTextToSize(sanitizeText(subtitle), CW - 6);
+          doc.text(subLines, left, y);
+          y += subLines.length * (4.2 * SS) + 2.5 * SS;
         }
 
         doc.setDrawColor(...C.rule);
         doc.setLineWidth(0.25);
-        doc.line(ML, y, PAGE_W - MR, y);
-        y += 6;
+        doc.line(left, y, PAGE_W - right, y);
+        y += 6 * SS;
       }
 
-      // Keep subheadings glued to following content (never orphan at page bottom)
       function drawSubheading(text) {
-        ensureSpace(26);
-        y += 2.5;
+        ensureSpace(24 * SS);
+        const left = ml();
+        const right = mr();
+        y += 2.5 * SS;
         doc.setFont("times", "bold");
-        doc.setFontSize(11.5);
+        doc.setFontSize(11.5 * SF);
         doc.setTextColor(...C.ink);
-        doc.text(sanitizeText(text), ML, y);
-        y += 1.8;
+        doc.text(sanitizeText(text), left, y);
+        y += 1.8 * SS;
         doc.setDrawColor(...C.rule);
         doc.setLineWidth(0.25);
-        doc.line(ML, y, PAGE_W - MR, y);
-        y += 4.5;
+        doc.line(left, y, PAGE_W - right, y);
+        y += 4.5 * SS;
       }
 
       function drawProse(text, isItalic) {
         doc.setFont("helvetica", isItalic ? "italic" : "normal");
-        doc.setFontSize(9.5);
+        doc.setFontSize(9.5 * SF);
         doc.setTextColor(...(isItalic ? C.muted : C.body));
-        const lines = doc.splitTextToSize(sanitizeText(text), CW - 6);
-        const h = lines.length * 4.6;
+        const lines = doc.splitTextToSize(sanitizeText(text), CW - 4);
+        const h = lines.length * (4.6 * SS);
         ensureSpace(h + 3);
-        doc.text(lines, ML, y);
-        y += h + 3;
+        doc.text(lines, ml(), y);
+        y += h + 3 * SS;
       }
 
-      // Editorial Note: pure white paper, crisp black left rule and black title text
-      function drawEditorialNote(title, bullets) {
+      // B3: Wire up isAlert 3rd parameter for urgent warnings (active flood alerts, CO, extreme cold)
+      function drawEditorialNote(title, bullets, isAlert) {
         const innerW = CW - 8;
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.2);
-        let h = 6;
+        doc.setFontSize(9.2 * SF);
+        let h = 6 * SS;
         const wrapped = bullets.map((b) => {
           const lines = doc.splitTextToSize(sanitizeText(b), innerW);
-          h += lines.length * 4.4 + 1.4;
+          h += lines.length * (4.4 * SS) + 1.4 * SS;
           return lines;
         });
 
-        ensureSpace(h + 4);
-        doc.setDrawColor(...C.ink);
-        doc.setLineWidth(0.7);
-        doc.line(ML, y - 1, ML, y + h - 2);
+        ensureSpace(h + 4 * SS);
+        const left = ml();
 
-        let cy = y + 2.5;
+        if (isAlert) {
+          doc.setDrawColor(...C.crimson);
+          doc.setLineWidth(isMono ? 1.1 : 0.95);
+          doc.line(left, y - 1, left, y + h - 2);
+          if (isMono) {
+            doc.setLineWidth(0.35);
+            doc.line(left + 1.6, y - 1, left + 1.6, y + h - 2);
+          }
+        } else {
+          doc.setDrawColor(...C.ink);
+          doc.setLineWidth(0.7);
+          doc.line(left, y - 1, left, y + h - 2);
+        }
+
+        const textX = left + (isAlert && isMono ? 6 : 5);
+        let cy = y + 2.5 * SS;
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(9.8);
-        doc.setTextColor(...C.ink);
-        doc.text(sanitizeText(title), ML + 5, cy);
-        cy += 5;
+        doc.setFontSize(9.8 * SF);
+        doc.setTextColor(...(isAlert ? C.crimson : C.ink));
+        const displayTitle = isAlert ? `IMPORTANT: ${title}` : title;
+        doc.text(sanitizeText(displayTitle), textX, cy);
+        cy += 5 * SS;
 
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.2);
+        doc.setFontSize(9.2 * SF);
         doc.setTextColor(...C.body);
         wrapped.forEach((lines) => {
-          doc.text(lines, ML + 5, cy);
-          cy += lines.length * 4.4 + 1.4;
+          doc.text(lines, textX, cy);
+          cy += lines.length * (4.4 * SS) + 1.4 * SS;
         });
 
-        y += h + 4;
+        y += h + 4 * SS;
       }
 
-      // Two-Column Editorial Spread (tight, scannable rhythm to prevent stranding single items)
+      // Responsive 2-column on A4, crisp 1-column on A5
       function drawTwoColumnItems(items, isChecklist) {
-        for (let i = 0; i < items.length; i += 2) {
-          const pair = [items[i], items[i + 1]].filter(Boolean);
+        const colsPerRow = isA5 ? 1 : 2;
+        const itemW = isA5 ? CW : COL_W;
+
+        for (let i = 0; i < items.length; i += colsPerRow) {
+          const pair = colsPerRow === 1 ? [items[i]] : [items[i], items[i + 1]].filter(Boolean);
 
           const measured = pair.map((item) => {
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(9.4);
-            const hLines = doc.splitTextToSize(sanitizeText(item.title), COL_W - 3);
-            let totalH = hLines.length * 4.2 + 2.5;
+            doc.setFontSize(9.4 * SF);
+            const hLines = doc.splitTextToSize(sanitizeText(item.title), itemW - 3);
+            let totalH = hLines.length * (4.2 * SS) + 2.5 * SS;
 
             doc.setFont("helvetica", "normal");
-            doc.setFontSize(8.4);
+            doc.setFontSize(8.4 * SF);
             const list = item.steps || item.bullets || item.items || [];
             const bLines = list.map((b) => {
               const prefix = isChecklist ? "" : "- ";
-              const lines = doc.splitTextToSize(prefix + sanitizeText(b), COL_W - (isChecklist ? 9 : 4));
-              totalH += lines.length * 3.8 + 1.2;
+              const lines = doc.splitTextToSize(prefix + sanitizeText(b), itemW - (isChecklist ? 9 : 4));
+              totalH += lines.length * (3.8 * SS) + 1.2 * SS;
               return lines;
             });
-            return { item, hLines, bLines, totalH: totalH + 3 };
+            return { item, hLines, bLines, totalH: totalH + 3 * SS };
           });
 
           const rowH = Math.max(...measured.map((m) => m.totalH));
@@ -225,205 +300,208 @@
             newPage(curHeader.title);
           }
 
+          const left = ml();
           measured.forEach((m, colIdx) => {
-            const x = ML + colIdx * (COL_W + COL_GUTTER);
+            const x = left + colIdx * (itemW + COL_GUTTER);
             let cy = y;
 
             doc.setDrawColor(...C.ink);
             doc.setLineWidth(0.5);
-            doc.line(x, cy, x + COL_W, cy);
-            cy += 4.5;
+            doc.line(x, cy, x + itemW, cy);
+            cy += 4.5 * SS;
 
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(9.4);
+            doc.setFontSize(9.4 * SF);
             doc.setTextColor(...C.ink);
             doc.text(m.hLines, x, cy);
-            cy += m.hLines.length * 4.2 + 1.2;
+            cy += m.hLines.length * (4.2 * SS) + 1.2 * SS;
 
             doc.setFont("helvetica", "normal");
-            doc.setFontSize(8.4);
+            doc.setFontSize(8.4 * SF);
             doc.setTextColor(...C.body);
             m.bLines.forEach((lines) => {
               if (isChecklist) {
+                const boxSz = isA5 ? 2.4 : 2.8;
                 doc.setDrawColor(...C.ruleDark);
                 doc.setLineWidth(0.3);
-                doc.rect(x, cy - 2.4, 2.8, 2.8, "S");
-                doc.text(lines, x + 5, cy);
+                doc.rect(x, cy - (boxSz - 0.3), boxSz, boxSz, "S");
+                doc.text(lines, x + (isA5 ? 4.4 : 5), cy);
               } else {
                 doc.text(lines, x, cy);
               }
-              cy += lines.length * 3.8 + 1.2;
+              cy += lines.length * (3.8 * SS) + 1.2 * SS;
             });
           });
 
-          y += rowH + 3.5;
+          y += rowH + 3.5 * SS;
         }
       }
 
-      // Open-ended Horizontal-Rule Table (zero vertical cages, crisp book typography)
+      // Open-ended Horizontal-Rule Table (auto-scales A4 170mm widths to current CW)
       function drawTable(headers, rows, colWidths) {
-        const widths = colWidths || headers.map(() => CW / headers.length);
-        const pad = 2;
+        const widths = colWidths
+          ? colWidths.map((w) => (w / 170) * CW)
+          : headers.map(() => CW / headers.length);
+        const pad = isA5 ? 1.5 : 2;
 
         function drawHeaderRow() {
+          const left = ml();
           doc.setFont("helvetica", "bold");
-          doc.setFontSize(8.2);
+          doc.setFontSize(8.2 * SF);
           doc.setTextColor(...C.muted);
-          let cx = ML;
+          let cx = left;
           headers.forEach((h, i) => {
-            doc.text(sanitizeText(h), cx + (i === 0 ? 0 : pad), y + 3.5);
+            doc.text(sanitizeText(h), cx + (i === 0 ? 0 : pad), y + 3.5 * SS);
             cx += widths[i];
           });
           doc.setDrawColor(...C.ruleDark);
           doc.setLineWidth(0.45);
-          doc.line(ML, y + 5.5, ML + CW, y + 5.5);
-          y += 7;
+          doc.line(left, y + 5.5 * SS, left + CW, y + 5.5 * SS);
+          y += 7 * SS;
         }
 
-        ensureSpace(16);
+        ensureSpace(16 * SS);
         drawHeaderRow();
 
-        doc.setFontSize(8.6);
+        doc.setFontSize(8.6 * SF);
         rows.forEach((row) => {
-          const cellLines = row.map((cell, i) => doc.splitTextToSize(sanitizeText(cell), widths[i] - pad * 2));
+          const cellLines = row.map((cell, i) => doc.splitTextToSize(sanitizeText(cell), Math.max(10, widths[i] - pad * 2)));
           const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
-          const rowH = maxLines * 4.0 + 3.2;
+          const rowH = maxLines * (4.0 * SS) + 3.2 * SS;
 
           if (y + rowH > PAGE_H - MB) {
             newPage(curHeader.title);
             drawHeaderRow();
           }
 
-          let cx = ML;
+          const left = ml();
+          let cx = left;
           cellLines.forEach((lines, i) => {
             doc.setFont("helvetica", i === 0 ? "bold" : "normal");
             doc.setTextColor(...(i === 0 ? C.ink : C.body));
-            doc.text(lines, cx + (i === 0 ? 0 : pad), y + 3.6);
+            doc.text(lines, cx + (i === 0 ? 0 : pad), y + 3.6 * SS);
             cx += widths[i];
           });
 
           doc.setDrawColor(...C.rule);
           doc.setLineWidth(0.2);
-          doc.line(ML, y + rowH, ML + CW, y + rowH);
+          doc.line(left, y + rowH, left + CW, y + rowH);
           y += rowH;
         });
-        y += 5;
+        y += 5 * SS;
       }
 
       function drawImageFrame(dataUrl, format, caption, heightMm, xPos, widthMm) {
         if (!dataUrl) return;
-        const x = xPos !== undefined ? xPos : ML;
+        const left = ml();
+        const x = xPos !== undefined ? xPos : left;
         const w = widthMm !== undefined ? widthMm : CW;
-        const h = heightMm || 86;
-        if (xPos === undefined) ensureSpace(h + 11);
+        const h = (heightMm || 86) * (isA5 ? 0.72 : 1.0);
+        if (xPos === undefined) ensureSpace(h + 11 * SS);
+        const drawX = xPos !== undefined ? x : ml();
         try {
-          doc.addImage(dataUrl, format || "PNG", x, y, w, h);
+          doc.addImage(dataUrl, format || "PNG", drawX, y, w, h);
           doc.setDrawColor(...C.ruleDark);
           doc.setLineWidth(0.3);
-          doc.rect(x, y, w, h, "S");
+          doc.rect(drawX, y, w, h, "S");
           if (xPos === undefined) {
-            y += h + 3.5;
+            y += h + 3.5 * SS;
             if (caption) {
               doc.setFont("helvetica", "italic");
-              doc.setFontSize(8);
+              doc.setFontSize(8 * SF);
               doc.setTextColor(...C.muted);
-              doc.text(sanitizeText(caption), x, y);
-              y += 5;
+              const capLines = doc.splitTextToSize(sanitizeText(caption), CW);
+              doc.text(capLines, drawX, y);
+              y += capLines.length * (3.8 * SS) + 2;
             }
           }
         } catch (_) {}
       }
 
       // ================================================================
-      // 1. COVER PAGE (Optional — Optional Page Number!)
+      // 1. COVER PAGE (Optional — Optional Page Number)
       // ================================================================
       if (config.cover.enabled) {
         registerPage(true, "");
+        const left = ml();
+        const right = mr();
 
-        // Full-page graphic behind cover text (already opacity-baked JPEG on white)
-        if (config.cover.graphicMode === "fullpage" && preparedCoverImg) {
+        if (config.cover.graphicMode === "fullpage" && media.coverImg) {
           try {
-            doc.addImage(preparedCoverImg, "JPEG", 0, 0, PAGE_W, PAGE_H);
+            doc.addImage(media.coverImg, "JPEG", 0, 0, PAGE_W, PAGE_H);
           } catch (_) {}
         }
 
-        // Refined Swiss binding bar
-        doc.setFillColor(...C.ink);
-        doc.rect(0, 0, 4.5, PAGE_H, "F");
-
-        // Logo Mode positioning
-        const logoSize = config.cover.logoSizeMm || 34;
+        const logoSize = (config.cover.logoSizeMm || 34) * (isA5 ? 0.72 : 1.0);
         const pos = config.cover.logoPosition || "top-right";
-        if (config.cover.graphicMode === "logo" && preparedCoverImg) {
-          let lx = ML, ly = 18;
-          if (pos === "top-left") { lx = ML; ly = 18; }
-          else if (pos === "top-center") { lx = (PAGE_W - logoSize) / 2; ly = 18; }
-          else if (pos === "top-right") { lx = PAGE_W - MR - logoSize; ly = 18; }
-          else if (pos === "center") { lx = (PAGE_W - logoSize * 1.35) / 2; ly = 132; }
-          else if (pos === "bottom-left") { lx = ML; ly = PAGE_H - 60 - logoSize; }
-          else if (pos === "bottom-right") { lx = PAGE_W - MR - logoSize; ly = PAGE_H - 60 - logoSize; }
+        const topLogoY = isA5 ? 12 : 18;
+        if (config.cover.graphicMode === "logo" && media.coverImg) {
+          let lx = left, ly = topLogoY;
+          if (pos === "top-left") { lx = left; ly = topLogoY; }
+          else if (pos === "top-center") { lx = (PAGE_W - logoSize) / 2; ly = topLogoY; }
+          else if (pos === "top-right") { lx = PAGE_W - right - logoSize; ly = topLogoY; }
+          else if (pos === "center") { lx = (PAGE_W - logoSize * 1.35) / 2; ly = isA5 ? 92 : 132; }
+          else if (pos === "bottom-left") { lx = left; ly = PAGE_H - (isA5 ? 44 : 60) - logoSize; }
+          else if (pos === "bottom-right") { lx = PAGE_W - right - logoSize; ly = PAGE_H - (isA5 ? 44 : 60) - logoSize; }
           const drawSz = pos === "center" ? logoSize * 1.35 : logoSize;
           try {
-            doc.addImage(preparedCoverImg, "JPEG", lx, ly, drawSz, drawSz);
+            doc.addImage(media.coverImg, "JPEG", lx, ly, drawSz, drawSz);
           } catch (_) {}
         }
 
-        // FIX: top-left, top-center, AND top-right ALL push the cover title down below the logo!
         const isTopLogo = config.cover.graphicMode === "logo" && (pos === "top-left" || pos === "top-center" || pos === "top-right");
-        let cy = isTopLogo ? Math.max(58, 18 + logoSize + 14) : 34;
+        let cy = isTopLogo ? Math.max(isA5 ? 42 : 58, topLogoY + logoSize + (isA5 ? 9 : 14)) : (isA5 ? 24 : 34);
 
         doc.setDrawColor(...C.crimson);
         doc.setLineWidth(1.0);
-        doc.line(ML, cy, ML + 26, cy);
-        cy += 11;
+        doc.line(left, cy, left + (isA5 ? 18 : 26), cy);
+        cy += isA5 ? 8 : 11;
 
-        // Authoritative Serif Cover Title
         doc.setFont("times", "bold");
-        doc.setFontSize(30);
+        doc.setFontSize(isA5 ? 22 : 30);
         doc.setTextColor(...C.ink);
-        const titleLines = doc.splitTextToSize(sanitizeText(config.cover.title || "Household Emergency Book"), CW - 6);
-        doc.text(titleLines, ML, cy);
-        cy += titleLines.length * 11.5 + 4;
+        const titleLines = doc.splitTextToSize(sanitizeText(config.cover.title || "Household Emergency Book"), CW - 4);
+        doc.text(titleLines, left, cy);
+        cy += titleLines.length * (isA5 ? 8.5 : 11.5) + (isA5 ? 3 : 4);
 
         if (config.cover.subtitle) {
           doc.setFont("helvetica", "normal");
-          doc.setFontSize(11);
+          doc.setFontSize(isA5 ? 9.2 : 11);
           doc.setTextColor(...C.body);
-          const subLines = doc.splitTextToSize(sanitizeText(config.cover.subtitle), CW - 12);
-          doc.text(subLines, ML, cy);
-          cy += subLines.length * 5.4 + 9;
+          const subLines = doc.splitTextToSize(sanitizeText(config.cover.subtitle), CW - 6);
+          doc.text(subLines, left, cy);
+          cy += subLines.length * (isA5 ? 4.4 : 5.4) + (isA5 ? 6 : 9);
         }
 
-        // Clean Location Block (hairline rules, clean white backing)
+        const locBoxH = isA5 ? 22 : 27;
         doc.setFillColor(255, 255, 255);
-        doc.rect(ML, cy, CW, 27, "F");
+        doc.rect(left, cy, CW, locBoxH, "F");
         doc.setDrawColor(...C.ink);
         doc.setLineWidth(0.6);
-        doc.line(ML, cy, ML + CW, cy);
+        doc.line(left, cy, left + CW, cy);
         doc.setLineWidth(0.25);
-        doc.line(ML, cy + 27, ML + CW, cy + 27);
+        doc.line(left, cy + locBoxH, left + CW, cy + locBoxH);
 
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.2);
+        doc.setFontSize(8.2 * SF);
         doc.setTextColor(...C.muted);
-        doc.text(guideData.home.isTownCentre ? "Prepared for (town or city centre)" : "Prepared for", ML, cy + 6.5);
+        doc.text(guideData.home.isTownCentre ? "Prepared for (town or city centre)" : "Prepared for", left, cy + (isA5 ? 5.2 : 6.5));
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(14);
+        doc.setFontSize(isA5 ? 11.5 : 14);
         doc.setTextColor(...C.ink);
-        doc.text(sanitizeText(guideData.home.label), ML, cy + 14.5);
+        doc.text(sanitizeText(guideData.home.label), left, cy + (isA5 ? 11.8 : 14.5));
 
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.5);
+        doc.setFontSize(8.2 * SF);
         doc.setTextColor(...C.body);
         doc.text(
-          sanitizeText(`Coordinates: ${guideData.home.lat.toFixed(5)} N, ${Math.abs(guideData.home.lon).toFixed(5)} ${guideData.home.lon < 0 ? "W" : "E"}  |  Council: ${guideData.home.council || "UK"}  |  ${guideData.home.country || "UK"}`),
-          ML,
-          cy + 22
+          sanitizeText(`Coordinates: ${guideData.home.lat.toFixed(5)} N, ${Math.abs(guideData.home.lon).toFixed(5)} ${guideData.home.lon < 0 ? "W" : "E"}  |  ${guideData.home.council || "UK"}`),
+          left,
+          cy + (isA5 ? 17.8 : 22)
         );
-        cy += 38;
+        cy += locBoxH + (isA5 ? 8 : 11);
 
-        // Quick-Jump Index Columns (only show enabled sections, auto-resizing remaining cards across full width)
         const qjCards = [
           { q: "Something just happened?", sec: "first10" },
           { q: "Need local help or numbers?", sec: "localDirectory" },
@@ -431,114 +509,117 @@
         ].filter((c) => !!config.sections[c.sec]);
 
         if (qjCards.length > 0) {
-          const gap = 5;
+          const gap = isA5 ? 3.5 : 5;
           const cardW = (CW - gap * (qjCards.length - 1)) / qjCards.length;
+          const cardH = isA5 ? 20 : 24;
           qjCards.forEach((card, i) => {
-            const cx = ML + i * (cardW + gap);
+            const cx = left + i * (cardW + gap);
             doc.setFillColor(255, 255, 255);
-            doc.rect(cx, cy, cardW, 24, "F");
+            doc.rect(cx, cy, cardW, cardH, "F");
             doc.setDrawColor(...C.crimson);
             doc.setLineWidth(0.8);
             doc.line(cx, cy, cx + cardW, cy);
             doc.setDrawColor(...C.rule);
             doc.setLineWidth(0.25);
-            doc.line(cx, cy + 24, cx + cardW, cy + 24);
+            doc.line(cx, cy + cardH, cx + cardW, cy + cardH);
 
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(9.2);
+            doc.setFontSize(9.0 * SF);
             doc.setTextColor(...C.ink);
             const qLines = doc.splitTextToSize(card.q, cardW - 2);
-            doc.text(qLines, cx, cy + 7.5);
+            doc.text(qLines, cx, cy + (isA5 ? 6 : 7.5));
 
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(8.8);
+            doc.setFontSize(8.5 * SF);
             doc.setTextColor(...C.ink);
             const pg = tocMap && tocMap[card.sec];
-            doc.text(pg ? `Turn to page ${pg}` : "See contents", cx, cy + 20);
+            doc.text(pg ? `Turn to page ${pg}` : "See contents", cx, cy + cardH - 3.5);
           });
         }
 
         // Bottom Colophon
-        const fy = PAGE_H - 34;
+        const fy = PAGE_H - (isA5 ? 27 : 34);
         doc.setFillColor(255, 255, 255);
-        doc.rect(ML, fy, CW, 22, "F");
+        doc.rect(left, fy, CW, isA5 ? 19 : 22, "F");
         doc.setDrawColor(...C.ink);
         doc.setLineWidth(0.45);
-        doc.line(ML, fy, ML + CW, fy);
+        doc.line(left, fy, left + CW, fy);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(8.8);
+        doc.setFontSize(8.6 * SF);
         doc.setTextColor(...C.ink);
-        doc.text("Emergency: 999 or 112   |   NHS urgent advice: 111   |   Power cut: 105", ML, fy + 6.5);
+        doc.text("Emergency: 999 or 112   |   NHS urgent advice: 111   |   Power cut: 105", left, fy + (isA5 ? 5.2 : 6.5));
 
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.2);
+        doc.setFontSize(8.0 * SF);
         doc.setTextColor(...C.muted);
-        doc.text("Keep this copy where everyone in your household can find it. Review and reprint annually.", ML, fy + 12.2);
+        doc.text("Keep this copy where everyone in your household can find it. Review and reprint annually.", left, fy + (isA5 ? 10.2 : 12.2));
 
-        if (config.pdf.includeCreationDate) {
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(8.2);
-          doc.setTextColor(...C.body);
-          doc.text(sanitizeText(`Created ${creationDateStr}`), ML, fy + 18);
+        const colophonMeta = [`v${appVersion}`];
+        if (pdfCfg.includeCreationDate) {
+          colophonMeta.push(`Created ${creationDateStr}`);
+          if (pdfCfg.includeReviewDate) colophonMeta.push(`Review by ${reviewDateStr}`);
         }
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.0 * SF);
+        doc.setTextColor(...C.body);
+        doc.text(sanitizeText(colophonMeta.join("   |   ")), left, fy + (isA5 ? 15.2 : 18));
 
-        // Start Contents on next page
         doc.addPage();
         registerPage(false, "Contents");
         drawRunningHeader("Contents");
-        y = MT + 3;
+        y = MT + (isA5 ? 2 : 3);
       } else {
         registerPage(false, "Contents");
         drawRunningHeader("Contents");
-        y = MT + 3;
+        y = MT + (isA5 ? 2 : 3);
       }
 
       // ================================================================
-      // 2. TABLE OF CONTENTS
+      // 2. TABLE OF CONTENTS (Respects Custom Section Order)
       // ================================================================
+      const tocLeft = ml();
+      const tocRight = mr();
       doc.setFont("times", "bold");
-      doc.setFontSize(20);
+      doc.setFontSize(20 * SF);
       doc.setTextColor(...C.ink);
-      doc.text("Contents", ML, y);
-      y += 6;
+      doc.text("Contents", tocLeft, y);
+      y += 6 * SS;
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
+      doc.setFontSize(9.2 * SF);
       doc.setTextColor(...C.muted);
-      doc.text(sanitizeText(`${config.cover.title || "Household Emergency Book"}  |  ${guideData.home.label}`), ML, y);
-      y += 6;
+      doc.text(sanitizeText(`${config.cover.title || "Household Emergency Book"}  |  ${guideData.home.label}`), tocLeft, y);
+      y += 6 * SS;
       doc.setDrawColor(...C.ruleDark);
       doc.setLineWidth(0.45);
-      doc.line(ML, y, PAGE_W - MR, y);
-      y += 7;
+      doc.line(tocLeft, y, PAGE_W - tocRight, y);
+      y += 7 * SS;
 
-      const enabledSections = window.HEB.DATA.SECTIONS.filter((s) => config.sections[s.id]);
       enabledSections.forEach((sec, idx) => {
-        ensureSpace(9);
+        ensureSpace(9 * SS);
+        const l = ml();
+        const r = mr();
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(9.5);
+        doc.setFontSize(9.5 * SF);
         doc.setTextColor(...C.ink);
-        doc.text(String(idx + 1).padStart(2, "0"), ML, y);
-
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(...C.ink);
-        doc.text(sanitizeText(sec.title), ML + 10, y);
+        doc.text(String(idx + 1).padStart(2, "0"), l, y);
+        doc.text(sanitizeText(sec.title), l + (isA5 ? 8 : 10), y);
 
         const pg = tocMap && tocMap[sec.id];
-        if (pg && config.pdf.includePageNumbers) {
+        if (pg && pdfCfg.includePageNumbers) {
           doc.setFont("helvetica", "normal");
           doc.setTextColor(...C.body);
-          doc.text(String(pg), PAGE_W - MR, y, { align: "right" });
+          doc.text(String(pg), PAGE_W - r, y, { align: "right" });
         }
 
         doc.setDrawColor(...C.rule);
         doc.setLineWidth(0.2);
-        doc.line(ML, y + 2.4, PAGE_W - MR, y + 2.4);
-        y += 7.8;
+        doc.line(l, y + 2.4 * SS, PAGE_W - r, y + 2.4 * SS);
+        y += 7.8 * SS;
       });
 
-      y += 6;
+      y += 6 * SS;
       drawEditorialNote(
         "How to use this handbook",
         [
@@ -552,432 +633,452 @@
       );
 
       // ================================================================
-      // SECTIONS 01–13 (Flow cleanly without forced empty half-pages!)
+      // 3. CHAPTERS (Rendered in Custom Section Order; First Section Always Starts Fresh Page — B7)
       // ================================================================
-      if (config.sections.first10) {
-        newPage("The first 10 minutes");
-        drawChapterOpener("first10", "The first 10 minutes", "Immediate life-safety actions when an emergency begins.");
-        drawTwoColumnItems(window.HEB.DATA.FIRST_10_MINUTES, false);
-      }
+      enabledSections.forEach((sec, secIdx) => {
+        const isFirstChapter = secIdx === 0;
+        const id = sec.id;
 
-      if (config.sections.firstAid) {
-        const fam = window.HEB.DATA.FIRST_AID_METADATA;
-        startSection("First aid", 95);
-        drawChapterOpener(
-          "firstAid",
-          `First aid (Retrieved ${fam.retrievedDate})`,
-          `Source: ${fam.source}. Call 999 or 112 immediately for life-threatening emergencies.`
-        );
-        drawTwoColumnItems(window.HEB.DATA.FIRST_AID_GUIDES, false);
-      }
-
-      if (config.sections.localDirectory) {
-        startSection("Local area and emergency directory", 125);
-        drawChapterOpener("localDirectory", "Local area, maps, and emergency directory", `Hyper-local services, statutory numbers, utility codes, and FM radio frequencies for ${guideData.home.label}.`);
-
-        if (guideData.maps && guideData.maps.local) {
-          drawImageFrame(guideData.maps.local, "PNG", "Local street map: Red = Home, Blue H = Hospital, Green Rx = Pharmacy, Cyan W = Water source.", 86);
-        }
-
-        drawSubheading("National and regional UK emergency numbers");
-        const natRows = window.HEB.DATA.UK_NATIONAL_NUMBERS.map((n) => [n.service, n.number, n.note]);
-        if (guideData.regional) {
-          natRows.push(["Electricity network", guideData.regional.dno, guideData.regional.dnoReporting]);
-          natRows.push(["Water company", guideData.regional.water, "Mains water supply and leaks"]);
-          natRows.push([guideData.regional.floodAuthority, guideData.regional.floodPhone, "24/7 flood warnings and advice"]);
-          natRows.push(["BBC Local Radio", guideData.regional.bbcLocal, "County flood, road, and utility updates"]);
-          natRows.push(["National Emergency Radio", guideData.regional.bbcNational, "Power-resilient national broadcasts"]);
-        }
-        drawTable(["Service", "Number / frequency", "Notes"], natRows, [44, 52, 74]);
-
-        drawSubheading("Key household utility codes (where to find them)");
-        drawTable(
-          ["Utility", "Code / reference", "Purpose & where to find it"],
-          window.HEB.DATA.UK_UTILITY_CODES.map((u) => [u.utility, u.code, `${u.purpose} Find it: ${u.whereToFind}`]),
-          [18, 52, 100]
-        );
-
-        if (guideData.police) {
-          drawSubheading("Local neighbourhood policing team");
-          drawTable(
-            ["Police force", "Neighbourhood team", "Contact"],
-            [[guideData.police.forceName, guideData.police.teamName, guideData.police.telephone || "101 / 999"]],
-            [50, 58, 62]
+        if (id === "first10") {
+          startSection("The first 10 minutes", 95, true);
+          drawChapterOpener("first10", "The first 10 minutes", "Immediate life-safety actions when an emergency begins.");
+          drawTwoColumnItems(window.HEB.DATA.FIRST_10_MINUTES, false);
+        } else if (id === "firstAid") {
+          const fam = window.HEB.DATA.FIRST_AID_METADATA;
+          startSection("First aid", 95, isFirstChapter);
+          drawChapterOpener(
+            "firstAid",
+            `First aid (Retrieved ${fam.retrievedDate})`,
+            `Source: ${fam.source}. Call 999 or 112 immediately for life-threatening emergencies.`
           );
-        }
+          drawTwoColumnItems(window.HEB.DATA.FIRST_AID_GUIDES, false);
+        } else if (id === "localDirectory") {
+          startSection("Local area and emergency directory", 125, isFirstChapter);
+          drawChapterOpener("localDirectory", "Local area, maps, and emergency directory", `Hyper-local services, statutory numbers, utility codes, and FM radio frequencies for ${guideData.home.label}.`);
 
-        const osm = guideData.overpass;
-        if (osm) {
-          const serviceRows = [];
-          (osm.hospitals || []).forEach((h) => serviceRows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${h.distMi.toFixed(1)} mi ${h.compass}`, h.phone || h.address || "-"]));
-          (osm.gps || []).slice(0, 4).forEach((g) => serviceRows.push(["GP / Clinic", g.name, `${g.distMi.toFixed(1)} mi ${g.compass}`, g.phone || g.address || "-"]));
-          (osm.pharmacies || []).slice(0, 4).forEach((p) => serviceRows.push(["Pharmacy", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.openingHours || p.phone || p.address || "-"]));
-          (osm.policeStations || []).slice(0, 2).forEach((p) => serviceRows.push(["Police station", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.address || "101 / 999"]));
-          (osm.fireStations || []).slice(0, 2).forEach((f) => serviceRows.push(["Fire station", f.name, `${f.distMi.toFixed(1)} mi ${f.compass}`, f.address || "999"]));
-
-          if (serviceRows.length) {
-            drawSubheading("Nearest mapped services (OpenStreetMap)");
-            drawTable(["Type", "Name", "Distance", "Details"], serviceRows, [30, 56, 25, 59]);
+          if (media.localMap) {
+            drawImageFrame(media.localMap, "PNG", "Local street map: Home, Hospital (H), Pharmacy (Rx), Water source (W).", 86);
           }
-        }
-      }
 
-      if (config.sections.hazards) {
-        startSection("Hazards, flood risk, and shelter", 125);
-        drawChapterOpener("hazards", "Hazards, flood risk, and shelter zones", "Concentric 2, 5, and 10 mile range rings, ONR nuclear and industrial sites, prevailing wind, and flood gauges.");
-
-        if (guideData.maps && guideData.maps.hazards) {
-          drawImageFrame(guideData.maps.hazards, "PNG", "Wider area hazard map with 2, 5, and 10 mile range rings around home.", 88);
-        }
-
-        if (guideData.weather) {
-          drawEditorialNote(
-            `Prevailing wind: from ${guideData.weather.prevailingWindFrom} toward ${guideData.weather.prevailingWindToward}`,
-            [
-              `Over the past 10 years, wind at this location most frequently blows from the ${guideData.weather.prevailingWindFrom} (${guideData.weather.prevailingWindDeg} deg) toward the ${guideData.weather.prevailingWindToward}.`,
-              "In a chemical fire or smoke plume: GO IN, STAY IN, TUNE IN. If instructed to evacuate, move crosswind (perpendicular to the wind), never directly downwind."
-            ],
-            false
-          );
-        }
-
-        if (guideData.nuclearSites && guideData.nuclearSites.length) {
-          drawSubheading("Nearest ONR licensed UK nuclear sites");
-          drawTable(
-            ["Site", "Type", "Distance", "Wind assessment"],
-            guideData.nuclearSites.map((n) => [n.name, n.type, `${n.distMi.toFixed(1)} mi ${n.compass}`, n.downwindNote]),
-            [42, 44, 28, 56]
-          );
-        }
-
-        if (guideData.overpass && guideData.overpass.hazards && guideData.overpass.hazards.length) {
-          drawSubheading("Nearby industrial, power, and storage facilities");
-          drawTable(
-            ["Facility", "Category", "Distance and bearing"],
-            guideData.overpass.hazards.map((h) => [h.name, h.kind, `${h.distMi.toFixed(1)} mi ${h.compass}`]),
-            [72, 62, 36]
-          );
-        }
-
-        if (guideData.flood) {
-          drawSubheading("Flood monitoring and water gauges");
-          drawProse(guideData.flood.note, false);
-          if (guideData.flood.activeAlerts && guideData.flood.activeAlerts.length) {
-            drawEditorialNote(
-              "Active Environment Agency flood alerts at generation time",
-              guideData.flood.activeAlerts.map((a) => `${a.severity}: ${a.description}`),
-              true
-            );
+          drawSubheading("National and regional UK emergency numbers");
+          const natRows = window.HEB.DATA.UK_NATIONAL_NUMBERS.map((n) => [n.service, n.number, n.note]);
+          if (guideData.regional) {
+            natRows.push(["Electricity network", guideData.regional.dno, guideData.regional.dnoReporting]);
+            natRows.push(["Water company", guideData.regional.water, "Mains water supply and leaks"]);
+            natRows.push([
+              guideData.regional.floodAuthority,
+              guideData.regional.floodPhone,
+              guideData.regional.floodWeb ? `24/7 flood advice (${guideData.regional.floodWeb})` : "24/7 flood warnings and advice"
+            ]);
+            natRows.push(["BBC Local Radio", guideData.regional.bbcLocal, "County flood, road, and utility updates"]);
+            natRows.push(["National Emergency Radio", guideData.regional.bbcNational, "Power-resilient national broadcasts"]);
           }
-          if (guideData.flood.stations && guideData.flood.stations.length) {
+          drawTable(["Service", "Number / frequency", "Notes"], natRows, [44, 52, 74]);
+
+          drawSubheading("Key household utility codes (where to find them)");
+          drawTable(
+            ["Utility", "Code / reference", "Purpose & where to find it"],
+            window.HEB.DATA.UK_UTILITY_CODES.map((u) => [u.utility, u.code, `${u.purpose} Find it: ${u.whereToFind}`]),
+            [18, 52, 100]
+          );
+
+          if (guideData.police) {
+            drawSubheading("Local neighbourhood policing team");
             drawTable(
-              ["Monitoring station", "River / waterbody", "Distance"],
-              guideData.flood.stations.map((s) => [s.label, s.riverName || s.town || "-", s.distMi ? `${s.distMi} mi` : "-"]),
-              [72, 66, 32]
+              ["Police force", "Neighbourhood team", "Contact"],
+              [[guideData.police.forceName, guideData.police.teamName, guideData.police.telephone || "101 / 999"]],
+              [50, 58, 62]
             );
           }
-        }
-      }
 
-      if (config.sections.procedures) {
-        startSection("Specific UK emergency procedures", 95);
-        drawChapterOpener("procedures", "Specific UK emergency procedures", "Structured action plans tailored for UK infrastructure and hazards.");
-        drawTwoColumnItems(window.HEB.DATA.UK_PROCEDURES, false);
-      }
+          const osm = guideData.overpass;
+          if (osm) {
+            const serviceRows = [];
+            (osm.hospitals || []).forEach((h) => serviceRows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${h.distMi.toFixed(1)} mi ${h.compass}`, h.phone || h.address || "-"]));
+            (osm.gps || []).slice(0, 4).forEach((g) => serviceRows.push(["GP / Clinic", g.name, `${g.distMi.toFixed(1)} mi ${g.compass}`, g.phone || g.address || "-"]));
+            (osm.pharmacies || []).slice(0, 4).forEach((p) => serviceRows.push(["Pharmacy", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.openingHours || p.phone || p.address || "-"]));
+            (osm.policeStations || []).slice(0, 2).forEach((p) => serviceRows.push(["Police station", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.address || "101 / 999"]));
+            (osm.fireStations || []).slice(0, 2).forEach((f) => serviceRows.push(["Fire station", f.name, `${f.distMi.toFixed(1)} mi ${f.compass}`, f.address || "999"]));
 
-      if (config.sections.waterFood) {
-        startSection("Water, food, and sanitation", 110);
-        drawChapterOpener("waterFood", "Water, food, and sanitation", "Nearby potential water sources, 2-step purification diagrams, and off-grid sanitation.");
-
-        if (guideData.overpass && guideData.overpass.waterSources && guideData.overpass.waterSources.length) {
-          drawSubheading("Nearest mapped potential water sources");
-          drawTable(
-            ["Location / name", "Type", "Distance and bearing"],
-            guideData.overpass.waterSources.map((w) => [w.name, w.kind, `${w.distMi.toFixed(1)} mi ${w.compass}`]),
-            [72, 60, 38]
-          );
-        }
-
-        drawSubheading("Making water safe to drink (technical diagrams)");
-        // Side-by-side Nano Banana DK/Haynes print-crisp technical diagrams!
-        const filterImg = window.HEB.GRAPHICS.getDiagramDataUrl("water-filter");
-        const tarpImg = window.HEB.GRAPHICS.getDiagramDataUrl("rain-tarp");
-        if (filterImg || tarpImg) {
-          const diagH = 54;
-          ensureSpace(diagH + 14);
-          if (filterImg) drawImageFrame(filterImg, "JPEG", "", diagH, ML, COL_W);
-          if (tarpImg) drawImageFrame(tarpImg, "JPEG", "", diagH, ML + COL_W + COL_GUTTER, COL_W);
-          y += diagH + 4;
-          doc.setFont("helvetica", "italic");
-          doc.setFontSize(7.8);
-          doc.setTextColor(...C.muted);
-          doc.text("Diagram A: Layered bottle filter (boil/disinfect after).", ML, y);
-          doc.text("Diagram B: Rainwater collection tarpaulin setup.", ML + COL_W + COL_GUTTER, y);
-          y += 6;
-        }
-
-        window.HEB.DATA.WATER_FOOD_GUIDE.purificationSteps.forEach((st) => {
-          drawEditorialNote(st.step, [st.detail], false);
-        });
-
-        drawSubheading("Off-grid sanitation and hygiene");
-        drawEditorialNote("Toilet and hygiene without mains water", window.HEB.DATA.WATER_FOOD_GUIDE.sanitationNotes, false);
-      }
-
-      if (config.sections.warmthRadio) {
-        startSection("Warmth, light, and emergency radio", 95);
-        drawChapterOpener("warmthRadio", "Warmth, light, and emergency radio", "Safe off-grid heating, carbon monoxide precautions, and emergency FM radio frequencies.");
-
-        if (guideData.regional) {
-          drawEditorialNote(
-            "Your emergency FM radio frequencies",
-            [
-              `BBC Local Radio: ${guideData.regional.bbcLocal}`,
-              `National Emergency Broadcast: ${guideData.regional.bbcNational}`,
-              "Keep a battery-powered or wind-up FM/AM radio with fresh spare batteries."
-            ],
-            false
-          );
-        }
-
-        window.HEB.DATA.WARMTH_RADIO_GUIDE.forEach((g, idx) => {
-          drawEditorialNote(g.title, g.bullets, idx === 0);
-        });
-      }
-
-      // Section 08: Official UK CMO National Power Outage Radio Scripts
-      if (config.sections.cmoScripts) {
-        const cmo = window.HEB.DATA.UK_CMO_SCRIPTS;
-        startSection("UK Government power outage radio scripts", 100);
-        drawChapterOpener("cmoScripts", "UK Government power outage radio scripts", "Official public health advice from the 4 UK Chief Medical Officers (GOV.UK, Open Government Licence v3.0).");
-        drawProse(cmo.attribution, true);
-        cmo.scripts.forEach((sc) => {
-          drawSubheading(sc.title);
-          drawProse(`"${sc.opening}"`, true);
-          drawEditorialNote("Key guidance from this broadcast", sc.points, sc.title.toLowerCase().includes("cold"));
-        });
-      }
-
-      if (config.sections.routes) {
-        startSection("Routes to loved ones", 125);
-        drawChapterOpener("routes", "Routes to loved ones", "Motorway-free walking routes (and optional driving routes) to your named destinations.");
-
-        if (!guideData.routes || !guideData.routes.length) {
-          drawProse("No loved-one destinations were added. Add named postcodes or towns in the Builder tab to include custom route maps here.", true);
-        } else {
-          guideData.routes.forEach((entry, idx) => {
-            if (idx > 0) newPage(`Route to ${entry.dest.customName}`);
-            drawSubheading(`${entry.dest.customName} (${entry.dest.label})`);
-
-            if (entry.walking) {
-              const w = entry.walking;
-              drawTable(
-                ["Walking distance", "Adult pace (~3 mph)", "Family pace (~2 mph)", "Route basis"],
-                [[`${w.distMi} mi (${w.distKm} km)`, w.adultWalkTime, w.familyWalkTime, w.isFallback ? "Straight-line est." : "OSM Foot (no motorways)"]],
-                [38, 42, 42, 48]
-              );
-              if (entry.walkingMap) {
-                drawImageFrame(entry.walkingMap, "PNG", `Walking route from home to ${entry.dest.customName} (${w.distMi} miles).`, 74);
-              }
-              if (w.stopovers && w.stopovers.length) {
-                drawSubheading("Multi-day walking stages");
-                drawTable(
-                  ["Stage", "Cumulative distance", "Suggested stopover area"],
-                  w.stopovers.map((s) => [s.day, s.cumMiles, s.note]),
-                  [24, 36, 110]
-                );
-              }
-              if (w.milestones && w.milestones.length) {
-                drawSubheading("Key walking waypoints");
-                drawTable(
-                  ["Mile", "Direction / road / path", "Leg"],
-                  w.milestones.map((m) => [m.atMile, m.instruction, `${m.legMi} mi`]),
-                  [18, 128, 24]
-                );
-              }
+            if (serviceRows.length) {
+              drawSubheading("Nearest mapped services (OpenStreetMap)");
+              drawTable(["Type", "Name", "Distance", "Details"], serviceRows, [30, 56, 25, 59]);
             }
+          }
+        } else if (id === "hazards") {
+          startSection("Hazards, flood risk, and shelter", 125, isFirstChapter);
+          drawChapterOpener("hazards", "Hazards, flood risk, and shelter zones", "Concentric 2, 5, and 10 mile range rings, ONR nuclear and industrial sites, prevailing wind, and flood gauges.");
 
-            if (entry.driving) {
-              const d = entry.driving;
-              drawSubheading(`Driving route to ${entry.dest.customName}`);
-              drawTable(
-                ["Driving distance", "Typical drive time", "Route basis"],
-                [[`${d.distMi} mi (${d.distKm} km)`, d.driveTime, d.isFallback ? "Straight-line est." : "OSM Road Network"]],
-                [50, 52, 68]
-              );
-              if (entry.drivingMap) {
-                drawImageFrame(entry.drivingMap, "PNG", `Driving route from home to ${entry.dest.customName} (${d.distMi} miles).`, 66);
-              }
+          if (media.hazardMap) {
+            drawImageFrame(media.hazardMap, "PNG", "Wider area hazard map with 2, 5, and 10 mile range rings around home.", 88);
+          }
+
+          if (guideData.weather) {
+            drawEditorialNote(
+              `Prevailing wind: from ${guideData.weather.prevailingWindFrom} toward ${guideData.weather.prevailingWindToward}`,
+              [
+                `Over the past 10 years, wind at this location most frequently blows from the ${guideData.weather.prevailingWindFrom} (${guideData.weather.prevailingWindDeg} deg) toward the ${guideData.weather.prevailingWindToward}.`,
+                "In a chemical fire or smoke plume: GO IN, STAY IN, TUNE IN. If instructed to evacuate, move crosswind (perpendicular to the wind), never directly downwind."
+              ],
+              false
+            );
+          }
+
+          if (guideData.nuclearSites && guideData.nuclearSites.length) {
+            drawSubheading("Nearest ONR licensed UK nuclear sites");
+            drawTable(
+              ["Site", "Type", "Distance", "Wind assessment"],
+              guideData.nuclearSites.map((n) => [n.name, n.type, `${n.distMi.toFixed(1)} mi ${n.compass}`, n.downwindNote]),
+              [42, 44, 28, 56]
+            );
+          }
+
+          if (guideData.overpass && guideData.overpass.hazards && guideData.overpass.hazards.length) {
+            drawSubheading("Nearby industrial, power, and storage facilities");
+            drawTable(
+              ["Facility", "Category", "Distance and bearing"],
+              guideData.overpass.hazards.map((h) => [h.name, h.kind, `${h.distMi.toFixed(1)} mi ${h.compass}`]),
+              [72, 62, 36]
+            );
+          }
+
+          if (guideData.flood) {
+            drawSubheading("Flood monitoring and water gauges");
+            drawProse(guideData.flood.note, false);
+            if (guideData.flood.portalUrl) {
+              drawProse(`Official flood portal: ${guideData.flood.portalUrl}`, true);
             }
+            if (guideData.flood.activeAlerts && guideData.flood.activeAlerts.length) {
+              drawEditorialNote(
+                "Active Environment Agency flood alerts at generation time",
+                guideData.flood.activeAlerts.map((a) => `${a.severity}: ${a.description}`),
+                true
+              );
+            }
+            if (guideData.flood.stations && guideData.flood.stations.length) {
+              drawTable(
+                ["Monitoring station", "River / waterbody", "Distance"],
+                guideData.flood.stations.map((s) => [s.label, s.riverName || s.town || "-", s.distMi ? `${s.distMi} mi` : "-"]),
+                [72, 66, 32]
+              );
+            }
+          }
+        } else if (id === "procedures") {
+          startSection("Specific UK emergency procedures", 95, isFirstChapter);
+          drawChapterOpener("procedures", "Specific UK emergency procedures", "Structured action plans tailored for UK infrastructure and hazards.");
+          drawTwoColumnItems(window.HEB.DATA.UK_PROCEDURES, false);
+        } else if (id === "waterFood") {
+          startSection("Water, food, and sanitation", 110, isFirstChapter);
+          drawChapterOpener("waterFood", "Water, food, and sanitation", "Nearby potential water sources, 2-step purification diagrams, and off-grid sanitation.");
+
+          if (guideData.overpass && guideData.overpass.waterSources && guideData.overpass.waterSources.length) {
+            drawSubheading("Nearest mapped potential water sources");
+            drawTable(
+              ["Location / name", "Type", "Distance and bearing"],
+              guideData.overpass.waterSources.map((w) => [w.name, w.kind, `${w.distMi.toFixed(1)} mi ${w.compass}`]),
+              [72, 60, 38]
+            );
+          }
+
+          drawSubheading("Making water safe to drink (technical diagrams)");
+          if (media.filterImg || media.tarpImg) {
+            const diagH = isA5 ? 40 : 54;
+            ensureSpace((isA5 ? diagH * 0.72 : diagH) + 14);
+            const left = ml();
+            if (media.filterImg) drawImageFrame(media.filterImg, "JPEG", "", 54, left, COL_W);
+            if (media.tarpImg) drawImageFrame(media.tarpImg, "JPEG", "", 54, left + COL_W + COL_GUTTER, COL_W);
+            y += 54 * (isA5 ? 0.72 : 1.0) + 4 * SS;
+            doc.setFont("helvetica", "italic");
+            doc.setFontSize(7.8 * SF);
+            doc.setTextColor(...C.muted);
+            doc.text("Diagram A: Layered bottle filter (boil/disinfect).", left, y);
+            doc.text("Diagram B: Rainwater collection tarp.", left + COL_W + COL_GUTTER, y);
+            y += 6 * SS;
+          }
+
+          window.HEB.DATA.WATER_FOOD_GUIDE.purificationSteps.forEach((st) => {
+            drawEditorialNote(st.step, [st.detail], false);
           });
-        }
-      }
 
-      if (config.sections.weather) {
-        startSection("Local weather profile and 10-year extremes", 100);
-        drawChapterOpener("weather", "Local weather profile and 10-year extremes", "Historical local weather extremes (Open-Meteo 10-year archive) and annual kit check schedule.");
+          drawSubheading("Off-grid sanitation and hygiene");
+          drawEditorialNote("Toilet and hygiene without mains water", window.HEB.DATA.WATER_FOOD_GUIDE.sanitationNotes, false);
+        } else if (id === "warmthRadio") {
+          startSection("Warmth, light, and emergency radio", 95, isFirstChapter);
+          drawChapterOpener("warmthRadio", "Warmth, light, and emergency radio", "Safe off-grid heating, carbon monoxide precautions, and emergency FM radio frequencies.");
 
-        if (guideData.weather) {
-          const w = guideData.weather;
+          if (guideData.regional) {
+            drawEditorialNote(
+              "Your emergency FM radio frequencies",
+              [
+                `BBC Local Radio: ${guideData.regional.bbcLocal}`,
+                `National Emergency Broadcast: ${guideData.regional.bbcNational}`,
+                "Keep a battery-powered or wind-up FM/AM radio with fresh spare batteries."
+              ],
+              false
+            );
+          }
+
+          window.HEB.DATA.WARMTH_RADIO_GUIDE.forEach((g, idx) => {
+            drawEditorialNote(g.title, g.bullets, idx === 0);
+          });
+        } else if (id === "cmoScripts") {
+          const cmo = window.HEB.DATA.UK_CMO_SCRIPTS;
+          startSection("UK Government power outage radio scripts", 100, isFirstChapter);
+          drawChapterOpener("cmoScripts", "UK Government power outage radio scripts", "Official public health advice from the 4 UK Chief Medical Officers (GOV.UK, Open Government Licence v3.0).");
+          drawProse(cmo.attribution, true);
+          cmo.scripts.forEach((sc) => {
+            drawSubheading(sc.title);
+            drawProse(`"${sc.opening}"`, true);
+            drawEditorialNote("Key guidance from this broadcast", sc.points, sc.title.toLowerCase().includes("cold"));
+          });
+        } else if (id === "routes") {
+          startSection("Routes to loved ones", 125, isFirstChapter);
+          drawChapterOpener("routes", "Routes to loved ones", "Motorway-free walking routes (and optional driving routes) to your named destinations.");
+
+          if (!guideData.routes || !guideData.routes.length) {
+            drawProse("No loved-one destinations were added. Add named postcodes or towns in the Builder tab to include custom route maps here.", true);
+          } else {
+            guideData.routes.forEach((entry, idx) => {
+              if (idx > 0) newPage(`Route to ${entry.dest.customName}`);
+              drawSubheading(`${entry.dest.customName} (${entry.dest.label})`);
+
+              if (entry.walking) {
+                const w = entry.walking;
+                drawTable(
+                  ["Walking distance", "Adult pace (~3 mph)", "Family pace (~2 mph)", "Route basis"],
+                  [[`${w.distMi} mi (${w.distKm} km)`, w.adultWalkTime, w.familyWalkTime, w.isFallback ? "Straight-line est." : "OSM Foot (no motorways)"]],
+                  [38, 42, 42, 48]
+                );
+                const wMap = media.routeMaps[idx] && media.routeMaps[idx].walkingMap;
+                if (wMap) {
+                  drawImageFrame(wMap, "PNG", `Walking route from home to ${entry.dest.customName} (${w.distMi} miles).`, 74);
+                }
+                if (w.stopovers && w.stopovers.length) {
+                  drawSubheading("Multi-day walking stages");
+                  drawTable(
+                    ["Stage", "Cumulative distance", "Suggested stopover area"],
+                    w.stopovers.map((s) => [s.day, s.cumMiles, s.note]),
+                    [24, 36, 110]
+                  );
+                }
+                if (w.milestones && w.milestones.length) {
+                  drawSubheading("Key walking waypoints");
+                  drawTable(
+                    ["Mile", "Direction / road / path", "Leg"],
+                    w.milestones.map((m) => [m.atMile, m.instruction, `${m.legMi} mi`]),
+                    [18, 128, 24]
+                  );
+                }
+              }
+
+              if (entry.driving) {
+                const d = entry.driving;
+                drawSubheading(`Driving route to ${entry.dest.customName}`);
+                drawTable(
+                  ["Driving distance", "Typical drive time", "Route basis"],
+                  [[`${d.distMi} mi (${d.distKm} km)`, d.driveTime, d.isFallback ? "Straight-line est." : "OSM Road Network"]],
+                  [50, 52, 68]
+                );
+                const dMap = media.routeMaps[idx] && media.routeMaps[idx].drivingMap;
+                if (dMap) {
+                  drawImageFrame(dMap, "PNG", `Driving route from home to ${entry.dest.customName} (${d.distMi} miles).`, 66);
+                }
+              }
+            });
+          }
+        } else if (id === "weather") {
+          startSection("Local weather profile and 10-year extremes", 100, isFirstChapter);
+          drawChapterOpener("weather", "Local weather profile and 10-year extremes", "Historical local weather extremes (Open-Meteo 10-year archive) and annual kit check schedule.");
+
+          if (guideData.weather) {
+            const w = guideData.weather;
+            drawTable(
+              ["Metric (10-year local archive)", "Recorded value", "Date / context"],
+              [
+                ["Highest daily temperature", `${w.maxTempC} C`, w.maxTempDate],
+                ["Lowest daily temperature", `${w.minTempC} C`, w.minTempDate],
+                ["Wettest single day", `${w.maxRainMm} mm`, w.maxRainDate],
+                ["Strongest daily wind speed", `${w.maxWindMph} mph`, w.maxWindDate],
+                ["Average annual rainfall", `${w.avgAnnualRainMm} mm / yr`, `${w.periodStart} to ${w.periodEnd}`],
+                ["Average frost days / year", `${w.avgFrostDaysPerYear} days / yr`, `Days >= 30 C in 10 yrs: ${w.hotDays30CIn10Yrs}`]
+              ],
+              [62, 44, 64]
+            );
+          } else {
+            drawProse("Open-Meteo weather archive was disabled or unavailable during generation.", true);
+          }
+
+          drawSubheading("Month-by-month preparedness and kit check calendar");
           drawTable(
-            ["Metric (10-year local archive)", "Recorded value", "Date / context"],
-            [
-              ["Highest daily temperature", `${w.maxTempC} C`, w.maxTempDate],
-              ["Lowest daily temperature", `${w.minTempC} C`, w.minTempDate],
-              ["Wettest single day", `${w.maxRainMm} mm`, w.maxRainDate],
-              ["Strongest daily wind speed", `${w.maxWindMph} mph`, w.maxWindDate],
-              ["Average annual rainfall", `${w.avgAnnualRainMm} mm / yr`, `${w.periodStart} to ${w.periodEnd}`],
-              ["Average frost days / year", `${w.avgFrostDaysPerYear} days / yr`, `Days >= 30 C in 10 yrs: ${w.hotDays30CIn10Yrs}`]
-            ],
-            [62, 44, 64]
+            ["Month", "Recommended household check"],
+            window.HEB.DATA.MONTHLY_CALENDAR.map((m) => [m.month, m.task]),
+            [22, 148]
           );
-        } else {
-          drawProse("Open-Meteo weather archive was disabled or unavailable during generation.", true);
+        } else if (id === "checklists") {
+          startSection("Preparedness checklists", 100, isFirstChapter);
+          drawChapterOpener("checklists", "Preparedness checklists", "Tick off items as you assemble your 72-hour household supplies (aligned with British Red Cross and UK Gov Prepare).");
+          drawEditorialNote("Household planning tips (British Red Cross 72-hour guide)", window.HEB.DATA.RED_CROSS_PLAN_TIPS, false);
+          drawTwoColumnItems(window.HEB.DATA.CHECKLISTS, true);
+        } else if (id === "dataSourcesList") {
+          startSection("Data sources and reference URLs", 90, isFirstChapter);
+          drawChapterOpener("dataSourcesList", "Data sources and reference URLs", "Public UK APIs, statutory registries, and official publications used to assemble this handbook.");
+          const srcRows = (guideData.activeSourceObjects || []).map((ds) => [ds.name, ds.kind, ds.url]);
+          drawTable(["Source", "Type", "Reference URL"], srcRows, [50, 32, 88]);
+        } else if (id === "extras") {
+          newPage("Fridge quick-reference sheet");
+          drawChapterOpener("extras", "Fridge quick-reference sheet", "Pin this single page to your fridge or inside a kitchen cupboard for instant reference.");
+
+          const nearestHosp = guideData.overpass && guideData.overpass.hospitals && guideData.overpass.hospitals[0];
+          drawTable(
+            ["Critical reference", "Details"],
+            [
+              ["Home location / postcode", guideData.home.label],
+              ["Emergency services", "999 or 112 (press 55 on mobile if unable to speak)"],
+              ["NHS urgent advice / Police non-emergency", "NHS: 111   |   Police: 101"],
+              ["Power cut / Gas leak", `Power: 105   |   Gas: ${guideData.regional ? guideData.regional.gas : "0800 111 999"}`],
+              ["Floodline", guideData.regional ? `${guideData.regional.floodAuthority}: ${guideData.regional.floodPhone}` : "0345 988 1188"],
+              ["Nearest mapped hospital", nearestHosp ? `${nearestHosp.name} (${nearestHosp.distMi.toFixed(1)} mi ${nearestHosp.compass})` : "Check Local Directory"],
+              ["BBC Local Radio (FM)", guideData.regional ? guideData.regional.bbcLocal : "Regional BBC Local Radio (92-105 FM)"],
+              ["National Emergency Radio (FM)", guideData.regional ? guideData.regional.bbcNational : window.HEB.DATA.BBC_NATIONAL_EMERGENCY_RADIO]
+            ],
+            [60, 110]
+          );
+
+          drawSubheading("Household meeting plan, utility shut-offs, and account codes (write in by hand)");
+          drawTable(
+            ["Item", "Write in location, code, or contact"],
+            [
+              ["Water stopcock location", ""],
+              ["Fuse box / consumer unit location", ""],
+              ["Gas shut-off valve location", ""],
+              ["Power: Electricity Supply Number (MPAN)", ""],
+              ["Power: DNO code (first 2 digits of MPAN)", ""],
+              ["Power: Rota block code (planned rolling outages)", ""],
+              ["Gas: Meter Point Reference Number (MPRN)", ""],
+              ["Near-home meeting point (2-5 min walk)", ""],
+              ["Further-away meeting point (if evacuated)", ""],
+              ["Out-of-area check-in contact (name and phone)", ""]
+            ],
+            [78, 92]
+          );
+
+          newPage("Cut-out wallet emergency cards");
+          drawChapterOpener("walletCards", "Cut-out wallet emergency cards", "Cut along the dashed lines and keep one card in each family member's wallet, purse, or school bag.");
+
+          const cardW = 81;
+          const cardH = 52;
+          const cardsPerRow = isA5 ? 1 : 2;
+          for (let idx = 0; idx < 4; idx++) {
+            if (isA5 && idx === 2) {
+              newPage("Cut-out wallet emergency cards");
+            }
+            const localIdx = isA5 ? (idx % 2) : idx;
+            const col = localIdx % cardsPerRow;
+            const row = Math.floor(localIdx / cardsPerRow);
+            const left = ml();
+            const cx = isA5 ? left + (CW - cardW) / 2 : left + col * (cardW + 8);
+            const cy = y + row * (cardH + (isA5 ? 12 : 10));
+
+            doc.setDrawColor(...C.ink);
+            doc.setLineDashPattern([2, 1.5], 0);
+            doc.setLineWidth(0.3);
+            doc.rect(cx, cy, cardW, cardH, "S");
+            doc.setLineDashPattern([], 0);
+
+            doc.setFillColor(...C.ink);
+            doc.rect(cx, cy, cardW, 6.2, "F");
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(7.4);
+            doc.setTextColor(...C.white);
+            doc.text("EMERGENCY WALLET CARD  |  999 / 112", cx + 3, cy + 4.3);
+
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(7.2);
+            doc.setTextColor(...C.ink);
+            doc.text(sanitizeText(`Home: ${guideData.home.postcode || guideData.home.town}`), cx + 3, cy + 12);
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(6.8);
+            doc.text("Name: ____________________________________", cx + 3, cy + 18);
+            doc.text("ICE Contact 1: ___________________________", cx + 3, cy + 23.8);
+            doc.text("ICE Contact 2: ___________________________", cx + 3, cy + 29.6);
+            doc.text("Meeting Point: ___________________________", cx + 3, cy + 35.4);
+            doc.text("Medical / Allergies: _____________________", cx + 3, cy + 41.2);
+            doc.setFont("helvetica", "bold");
+            doc.setFontSize(6.4);
+            doc.setTextColor(...C.muted);
+            doc.text("NHS: 111 | Power: 105 | Radio 2: 88-91 FM | Radio 4: 92-95 FM", cx + 3, cy + 48);
+          }
         }
+      });
 
-        drawSubheading("Month-by-month preparedness and kit check calendar");
-        drawTable(
-          ["Month", "Recommended household check"],
-          window.HEB.DATA.MONTHLY_CALENDAR.map((m) => [m.month, m.task]),
-          [22, 148]
-        );
-      }
-
-      if (config.sections.checklists) {
-        startSection("Preparedness checklists", 100);
-        drawChapterOpener("checklists", "Preparedness checklists", "Tick off items as you assemble your 72-hour household supplies (aligned with British Red Cross and UK Gov Prepare).");
-        drawEditorialNote("Household planning tips (British Red Cross 72-hour guide)", window.HEB.DATA.RED_CROSS_PLAN_TIPS, false);
-        drawTwoColumnItems(window.HEB.DATA.CHECKLISTS, true);
-      }
-
-      // Section 12: Data Source URLs (Immediately before Printable Extras!)
-      if (config.sections.dataSourcesList) {
-        startSection("Data sources and reference URLs", 90);
-        drawChapterOpener("dataSourcesList", "Data sources and reference URLs", "Public UK APIs, statutory registries, and official publications used to assemble this handbook.");
-        const srcRows = (guideData.activeSourceObjects || []).map((ds) => [ds.name, ds.kind, ds.url]);
-        drawTable(["Source", "Type", "Reference URL"], srcRows, [50, 32, 88]);
-      }
-
-      // Section 13: Printable Extras (Fridge Sheet & Cut-Out Wallet Cards)
-      if (config.sections.extras) {
-        newPage("Fridge quick-reference sheet");
-        drawChapterOpener("extras", "Fridge quick-reference sheet", "Pin this single page to your fridge or inside a kitchen cupboard for instant reference.");
-
-        const nearestHosp = guideData.overpass && guideData.overpass.hospitals && guideData.overpass.hospitals[0];
-        drawTable(
-          ["Critical reference", "Details"],
-          [
-            ["Home location / postcode", guideData.home.label],
-            ["Emergency services", "999 or 112 (press 55 on mobile if unable to speak)"],
-            ["NHS urgent advice / Police non-emergency", "NHS: 111   |   Police: 101"],
-            ["Power cut / Gas leak", `Power: 105   |   Gas: ${guideData.regional ? guideData.regional.gas : "0800 111 999"}`],
-            ["Floodline", guideData.regional ? `${guideData.regional.floodAuthority}: ${guideData.regional.floodPhone}` : "0345 988 1188"],
-            ["Nearest mapped hospital", nearestHosp ? `${nearestHosp.name} (${nearestHosp.distMi.toFixed(1)} mi ${nearestHosp.compass})` : "Check Local Directory"],
-            ["BBC Local Radio (FM)", guideData.regional ? guideData.regional.bbcLocal : "Regional BBC Local Radio (92-105 FM)"],
-            ["National Emergency Radio (FM)", guideData.regional ? guideData.regional.bbcNational : window.HEB.DATA.BBC_NATIONAL_EMERGENCY_RADIO]
-          ],
-          [60, 110]
-        );
-
-        drawSubheading("Household meeting plan, utility shut-offs, and account codes (write in by hand)");
-        drawTable(
-          ["Item", "Write in location, code, or contact"],
-          [
-            ["Water stopcock location", ""],
-            ["Fuse box / consumer unit location", ""],
-            ["Gas shut-off valve location", ""],
-            ["Power: Electricity Supply Number (MPAN)", ""],
-            ["Power: DNO code (first 2 digits of MPAN)", ""],
-            ["Power: Rota block code (planned rolling outages)", ""],
-            ["Gas: Meter Point Reference Number (MPRN)", ""],
-            ["Near-home meeting point (2-5 min walk)", ""],
-            ["Further-away meeting point (if evacuated)", ""],
-            ["Out-of-area check-in contact (name and phone)", ""]
-          ],
-          [78, 92]
-        );
-
-        newPage("Cut-out wallet emergency cards");
-        drawChapterOpener("walletCards", "Cut-out wallet emergency cards", "Cut along the dashed lines and keep one card in each family member's wallet, purse, or school bag.");
-
-        const cardW = 81;
-        const cardH = 52;
-        for (let idx = 0; idx < 4; idx++) {
-          const col = idx % 2;
-          const row = Math.floor(idx / 2);
-          const cx = ML + col * (cardW + 8);
-          const cy = y + row * (cardH + 10);
-
-          doc.setDrawColor(...C.ink);
-          doc.setLineDashPattern([2, 1.5], 0);
-          doc.setLineWidth(0.3);
-          doc.rect(cx, cy, cardW, cardH, "S");
-          doc.setLineDashPattern([], 0);
-
-          doc.setFillColor(...C.ink);
-          doc.rect(cx, cy, cardW, 6.2, "F");
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(7.4);
-          doc.setTextColor(...C.white);
-          doc.text("EMERGENCY WALLET CARD  |  999 / 112", cx + 3, cy + 4.3);
-
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(7.2);
-          doc.setTextColor(...C.ink);
-          doc.text(sanitizeText(`Home: ${guideData.home.postcode || guideData.home.town}`), cx + 3, cy + 12);
-          doc.setFont("helvetica", "normal");
-          doc.setFontSize(6.8);
-          doc.text("Name: ____________________________________", cx + 3, cy + 18);
-          doc.text("ICE Contact 1: ___________________________", cx + 3, cy + 23.8);
-          doc.text("ICE Contact 2: ___________________________", cx + 3, cy + 29.6);
-          doc.text("Meeting Point: ___________________________", cx + 3, cy + 35.4);
-          doc.text("Medical / Allergies: _____________________", cx + 3, cy + 41.2);
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(6.4);
-          doc.setTextColor(...C.muted);
-          doc.text("NHS: 111 | Power: 105 | Radio 2: 88-91 FM | Radio 4: 92-95 FM", cx + 3, cy + 48);
+      // ================================================================
+      // 4. OPTIONAL BLANK HOUSEHOLD NOTES PAGES
+      // ================================================================
+      const notesPages = Math.max(0, Math.min(2, pdfCfg.blankNotesPages || 0));
+      for (let np = 0; np < notesPages; np++) {
+        newPage("Household notes");
+        if (np === 0) {
+          drawChapterOpener("notes", "Household notes", "Record local neighbour contacts, pet care plans, medication schedules, or spare-key holders.");
+        } else {
+          drawSubheading("Household notes (continued)");
+        }
+        const left = ml();
+        const right = mr();
+        const lineGap = isA5 ? 7.0 : 8.5;
+        doc.setDrawColor(...C.rule);
+        doc.setLineWidth(0.22);
+        let ly = y + 4;
+        while (ly < PAGE_H - MB - 2) {
+          doc.line(left, ly, PAGE_W - right, ly);
+          ly += lineGap;
         }
       }
 
       // ================================================================
-      // FOOTERS (Interior pages + optional Cover Page Number!)
+      // 5. FOOTERS (App Version v1.1.0 + Optional Creation/Review Dates + Page Numbers)
       // ================================================================
       const totalPages = doc.getNumberOfPages();
       const numberedTotal = countCoverAsPage1 ? totalPages : (config.cover.enabled ? totalPages - 1 : totalPages);
 
       for (let p = 1; p <= totalPages; p++) {
         const meta = pageMeta[p - 1];
+        const { ml: left, mr: right } = getMarginsForPage(p);
         if (meta && meta.isCover) {
-          // Optional page number on cover page
           if (countCoverAsPage1) {
             doc.setPage(p);
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(8.2);
+            doc.setFontSize(8.0 * SF);
             doc.setTextColor(...C.body);
-            doc.text(`Page 1 of ${numberedTotal}`, PAGE_W - MR, PAGE_H - 16, { align: "right" });
+            doc.text(`Page 1 of ${numberedTotal}`, PAGE_W - right, PAGE_H - (isA5 ? 11.8 : 16), { align: "right" });
           }
           continue;
         }
 
         doc.setPage(p);
+        const ruleY = PAGE_H - (isA5 ? 12 : 15);
+        const textY = PAGE_H - (isA5 ? 8 : 10);
         doc.setDrawColor(...C.rule);
         doc.setLineWidth(0.25);
-        doc.line(ML, PAGE_H - 15, PAGE_W - MR, PAGE_H - 15);
+        doc.line(left, ruleY, PAGE_W - right, ruleY);
 
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(7.8);
+        doc.setFontSize(7.6 * SF);
         doc.setTextColor(...C.muted);
 
-        const leftFooter = config.pdf.includeCreationDate
-          ? `${sanitizeText(config.cover.title || "Household Emergency Book")}  |  Created ${creationDateStr}`
-          : sanitizeText(config.cover.title || "Household Emergency Book");
-        doc.text(leftFooter, ML, PAGE_H - 10);
+        const footerParts = [sanitizeText(config.cover.title || "Household Emergency Book"), `v${appVersion}`];
+        if (pdfCfg.includeCreationDate) {
+          footerParts.push(`Created ${creationDateStr}`);
+          if (pdfCfg.includeReviewDate && !isA5) {
+            footerParts.push(`Review ${reviewDateStr}`);
+          }
+        }
+        doc.text(footerParts.join("  |  "), left, textY);
 
-        if (config.pdf.includePageNumbers) {
+        if (pdfCfg.includePageNumbers) {
           const displayNum = countCoverAsPage1 ? p : (config.cover.enabled ? p - 1 : p);
           doc.setFont("helvetica", "bold");
           doc.setTextColor(...C.body);
-          doc.text(`Page ${displayNum} of ${numberedTotal}`, PAGE_W - MR, PAGE_H - 10, { align: "right" });
+          doc.text(`Page ${displayNum} of ${numberedTotal}`, PAGE_W - right, textY, { align: "right" });
         }
       }
 
@@ -996,9 +1097,12 @@
   }
 
   async function exportPdfBook(guideData, config) {
-    let preparedCoverImg = null;
+    const isMono = !!(config.pdf && config.pdf.monochrome);
+    const G = window.HEB.GRAPHICS;
+
+    let coverImg = null;
     if (config.cover.enabled && config.cover.graphicMode !== "none") {
-      const srcUrl = window.HEB.GRAPHICS.getGraphicDataUrl(
+      const srcUrl = G.getGraphicDataUrl(
         config.cover.graphicMode,
         config.cover.graphicMode === "fullpage" ? config.cover.fullPageGraphicId : config.cover.logoGraphicId,
         config.cover.customImageDataUrl
@@ -1006,20 +1110,41 @@
       if (srcUrl) {
         if (config.cover.graphicMode === "fullpage") {
           const safeOpacity = Math.max(0.05, Math.min(0.45, (config.cover.fullPageOpacity || 18) / 100));
-          preparedCoverImg = await window.HEB.GRAPHICS.rasterizeImageToPng(srcUrl, 1050, 1485, safeOpacity);
+          coverImg = await G.rasterizeImageToPng(srcUrl, 1050, 1485, safeOpacity, isMono);
         } else {
-          preparedCoverImg = await window.HEB.GRAPHICS.rasterizeImageToPng(srcUrl, 480, 480, 1);
+          coverImg = await G.rasterizeImageToPng(srcUrl, 480, 480, 1, isMono);
         }
       }
     }
 
-    const doc = await buildPdfDocument(guideData, config, preparedCoverImg);
+    const maybeGrey = (url, fmt) => (isMono && url ? G.toGreyscaleDataUrl(url, fmt) : Promise.resolve(url || ""));
+    const [localMap, hazardMap, filterImg, tarpImg, routeMaps] = await Promise.all([
+      maybeGrey(guideData.maps && guideData.maps.local, "PNG"),
+      maybeGrey(guideData.maps && guideData.maps.hazards, "PNG"),
+      maybeGrey(G.getDiagramDataUrl("water-filter"), "JPEG"),
+      maybeGrey(G.getDiagramDataUrl("rain-tarp"), "JPEG"),
+      Promise.all((guideData.routes || []).map(async (rt) => ({
+        walkingMap: await maybeGrey(rt.walkingMap, "PNG"),
+        drivingMap: await maybeGrey(rt.drivingMap, "PNG")
+      })))
+    ]);
+
+    const doc = await buildPdfDocument(guideData, config, {
+      coverImg,
+      localMap,
+      hazardMap,
+      filterImg,
+      tarpImg,
+      routeMaps
+    });
+
     const slug = (guideData.home.postcode || guideData.home.town || "uk")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
+    const sizeSlug = config.pdf && config.pdf.pageSize === "a5" ? "a5" : "a4";
     const dateSlug = new Date().toISOString().slice(0, 10);
-    doc.save(`emergency-book-${slug}-${dateSlug}.pdf`);
+    doc.save(`emergency-book-${slug}-${sizeSlug}-${dateSlug}.pdf`);
   }
 
   window.HEB.PDF = {

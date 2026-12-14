@@ -29,8 +29,22 @@
     return getAssetDataUrl(kind === "rain-tarp" ? "diagram-rain-tarp" : "diagram-water-filter");
   }
 
-  // Convert any image data URL into a clean opacity-baked PNG/JPEG data URL for jsPDF
-  function rasterizeImageToPng(dataUrl, width, height, opacity) {
+  function applyGreyscaleToCanvas(ctx, width, height) {
+    try {
+      const imgData = ctx.getImageData(0, 0, width, height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        d[i] = lum;
+        d[i + 1] = lum;
+        d[i + 2] = lum;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch (_) {}
+  }
+
+  // Convert any image data URL into a clean opacity-baked JPEG data URL for jsPDF (optional monochrome)
+  function rasterizeImageToPng(dataUrl, width, height, opacity, monochrome) {
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -55,9 +69,29 @@
           const dh = img.height * scale;
           ctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
         }
+        if (monochrome) applyGreyscaleToCanvas(ctx, width, height);
         resolve(canvas.toDataURL("image/jpeg", 0.9));
       };
       img.onerror = (err) => reject(err);
+      img.src = dataUrl;
+    });
+  }
+
+  // Convert an existing map or diagram data URL to high-contrast greyscale for ink-saver monochrome PDFs
+  function toGreyscaleDataUrl(dataUrl, format) {
+    if (!dataUrl) return Promise.resolve("");
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width || 960;
+        canvas.height = img.naturalHeight || img.height || 560;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        applyGreyscaleToCanvas(ctx, canvas.width, canvas.height);
+        resolve(canvas.toDataURL(format === "JPEG" ? "image/jpeg" : "image/png", 0.92));
+      };
+      img.onerror = () => resolve(dataUrl);
       img.src = dataUrl;
     });
   }
@@ -77,6 +111,7 @@
     getAssetDataUrl,
     getDiagramDataUrl,
     rasterizeImageToPng,
+    toGreyscaleDataUrl,
     getGraphicDataUrl
   };
 })();

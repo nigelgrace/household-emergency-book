@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://api.postcodes.io https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://data.police.uk https://archive-api.open-meteo.com https://environment.data.gov.uk https://routing.openstreetmap.de https://server.arcgisonline.com https://a.tile.openstreetmap.fr; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';">
   <title>UK Emergency Book</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13.5' fill='%23ffffff' stroke='%23111418' stroke-width='2.5'/%3E%3Cpolygon points='16,4.5 19.6,16 16,13.6 12.4,16' fill='%23c41e1a'/%3E%3Cpolygon points='16,27.5 19.6,16 16,18.4 12.4,16' fill='%23111418'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff' stroke='%23111418' stroke-width='1.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/styles.css">
@@ -71,9 +72,10 @@
           <div class="block">
             <div class="block-head">
               <h2 class="block-title">Sections to include</h2>
-              <div style="display:flex;gap:14px">
+              <div style="display:flex;gap:14px;flex-wrap:wrap">
                 <button type="button" class="btn-link" id="sectionsAllBtn">Select all</button>
                 <button type="button" class="btn-link" id="sectionsCoreBtn">Core only</button>
+                <button type="button" class="btn-link" id="sectionsResetOrderBtn">Reset order</button>
               </div>
             </div>
             <div class="toggle-list" id="sectionToggleGrid"></div>
@@ -250,6 +252,57 @@
 
           <div class="block">
             <div class="block-head">
+              <h2 class="block-title">Print and page layout</h2>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Paper size</span>
+              <div>
+                <div class="segmented" role="group" aria-label="PDF paper size">
+                  <button type="button" class="segmented-btn active" data-page-size="a4">A4 portrait</button>
+                  <button type="button" class="segmented-btn" data-page-size="a5">A5 portrait</button>
+                </div>
+              </div>
+              <p class="field-hint">A4 (210 × 297 mm) is ideal for ring binders; A5 (148 × 210 mm) fits gloveboxes and grab bags.</p>
+            </div>
+
+            <div class="field" style="margin-top:16px">
+              <span class="field-label">Blank household notes pages (end of book)</span>
+              <div>
+                <div class="segmented" role="group" aria-label="Blank notes pages">
+                  <button type="button" class="segmented-btn active" data-notes-pages="0">None</button>
+                  <button type="button" class="segmented-btn" data-notes-pages="1">1 page</button>
+                  <button type="button" class="segmented-btn" data-notes-pages="2">2 pages</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="toggle-list" style="margin-top:18px">
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-row-title">Double-sided (duplex) margins</div>
+                  <p class="toggle-row-desc">Mirrors the inner binding gutter on odd and even pages for double-sided printing and hole-punching.</p>
+                </div>
+                <label class="switch" aria-label="Double-sided duplex margins">
+                  <input type="checkbox" id="duplexMarginsToggle">
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="toggle-row">
+                <div>
+                  <div class="toggle-row-title">Ink-saver monochrome mode</div>
+                  <p class="toggle-row-desc">Renders maps, cover art, and accents in high-contrast greyscale for black-and-white home printers.</p>
+                </div>
+                <label class="switch" aria-label="Ink-saver monochrome mode">
+                  <input type="checkbox" id="monochromeToggle">
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="block">
+            <div class="block-head">
               <h2 class="block-title">Dates and page numbers</h2>
             </div>
             <div class="toggle-list">
@@ -260,6 +313,16 @@
                 </div>
                 <label class="switch" aria-label="Include creation date">
                   <input type="checkbox" id="includeDateToggle" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="toggle-row" id="reviewDateRow">
+                <div>
+                  <div class="toggle-row-title">Include annual review reminder</div>
+                  <p class="toggle-row-desc">Adds a "Review by" date (12 months from creation) on the cover and footers as a reprint reminder.</p>
+                </div>
+                <label class="switch" aria-label="Include annual review reminder">
+                  <input type="checkbox" id="includeReviewDateToggle" checked>
                   <span class="switch-track"></span>
                 </label>
               </div>
@@ -309,10 +372,11 @@
         <div class="block">
           <div class="block-head">
             <h2 class="block-title">About</h2>
+            <span class="version-pill tabular" id="appVersionBadge">v1.1.0</span>
           </div>
           <p class="block-desc">
             UK Emergency Book is a free, open-source local tool for creating printable household emergency handbooks. View the source code or download updates on GitHub:
-            <a href="https://github.com/nigelgrace/household-emergency-book" target="_blank" rel="noopener" style="color:var(--ink);font-weight:600;text-underline-offset:3px">github.com/nigelgrace/household-emergency-book</a>
+            <a href="https://github.com/nigelgrace/household-emergency-book" target="_blank" rel="noopener noreferrer" style="color:var(--ink);font-weight:600;text-underline-offset:3px">github.com/nigelgrace/household-emergency-book</a>
           </p>
         </div>
 
@@ -361,7 +425,7 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <span>UK Emergency Book. Free local utility, runs offline in your browser.</span>
+      <span>UK Emergency Book. Free local utility.</span>
       <span class="tabular">Emergency: 999 or 112 · NHS: 111 · Power cut: 105</span>
     </div>
   </footer>

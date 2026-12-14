@@ -6,6 +6,7 @@
 
 (function () {
   window.HEB = window.HEB || {};
+  window.HEB.VERSION = "1.1.0";
 
   // 13 Toggleable Guide Sections (Data Source URLs sits immediately before Printable Extras)
   const SECTIONS = [
@@ -265,8 +266,36 @@
   // First Aid Provenance (MUST be re-checked against live NHS.uk pages on every rebuild)
   const FIRST_AID_METADATA = {
     source: "NHS.uk First Aid (nhs.uk/conditions/first-aid) & UK Chief Medical Officers (GOV.UK)",
-    retrievedDate: "13 December 2026",
+    retrievedDate: "14 December 2026",
     url: "https://www.nhs.uk/conditions/first-aid/"
+  };
+
+  // Official UK nation flood portals (all verified HTTP 200)
+  const UK_FLOOD_PORTALS = {
+    England: {
+      authority: "Environment Agency",
+      phone: "0345 988 1188",
+      url: "https://check-for-flooding.service.gov.uk/",
+      label: "check-for-flooding.service.gov.uk"
+    },
+    Scotland: {
+      authority: "SEPA (Scottish Environment Protection Agency)",
+      phone: "0345 988 1188",
+      url: "https://myfloodline.sepa.scot/",
+      label: "myfloodline.sepa.scot (and sepa.org.uk)"
+    },
+    Wales: {
+      authority: "Natural Resources Wales (NRW)",
+      phone: "0345 988 1188",
+      url: "https://naturalresources.wales/flooding",
+      label: "naturalresources.wales/flooding"
+    },
+    "Northern Ireland": {
+      authority: "Department for Infrastructure (NI)",
+      phone: "0300 2000 100",
+      url: "https://www.infrastructure-ni.gov.uk/topics/rivers-and-flooding",
+      label: "infrastructure-ni.gov.uk/topics/rivers-and-flooding"
+    }
   };
 
   // Lookup Regional DNO, Water Company, Flood Authority, and BBC Radio (Every station includes explicit FM frequency)
@@ -284,6 +313,8 @@
         water: "Scottish Water, 0800 077 8778",
         floodAuthority: "SEPA Floodline",
         floodPhone: "0345 988 1188",
+        floodUrl: UK_FLOOD_PORTALS.Scotland.url,
+        floodWeb: UK_FLOOD_PORTALS.Scotland.label,
         bbcLocal: "BBC Radio Scotland (92.4–94.7 FM / 810 MW / DAB)",
         bbcNational: BBC_NATIONAL_EMERGENCY_RADIO
       };
@@ -297,6 +328,8 @@
         water: "Dwr Cymru Welsh Water, 0800 052 0130 (or Hafren Dyfrdwy)",
         floodAuthority: "Natural Resources Wales Floodline",
         floodPhone: "0345 988 1188",
+        floodUrl: UK_FLOOD_PORTALS.Wales.url,
+        floodWeb: UK_FLOOD_PORTALS.Wales.label,
         bbcLocal: "BBC Radio Wales (95.9 / 103.9 FM / DAB) and BBC Radio Cymru (92.4–104.3 FM)",
         bbcNational: BBC_NATIONAL_EMERGENCY_RADIO
       };
@@ -310,6 +343,8 @@
         water: "NI Water, 03457 440 088",
         floodAuthority: "NI Flooding Incident Line",
         floodPhone: "0300 2000 100",
+        floodUrl: UK_FLOOD_PORTALS["Northern Ireland"].url,
+        floodWeb: UK_FLOOD_PORTALS["Northern Ireland"].label,
         bbcLocal: "BBC Radio Ulster (92.4–95.4 FM / DAB) and BBC Radio Foyle (93.1 FM)",
         bbcNational: BBC_NATIONAL_EMERGENCY_RADIO
       };
@@ -814,6 +849,7 @@
     ONR_NUCLEAR_SITES,
     UK_UTILITY_CODES,
     UK_NATIONAL_NUMBERS,
+    UK_FLOOD_PORTALS,
     BBC_NATIONAL_EMERGENCY_RADIO,
     lookupRegionalServices,
     FIRST_10_MINUTES,

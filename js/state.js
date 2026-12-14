@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Application State, Defaults, LocalStorage Auto-Save & JSON Import/Export
+   Application State, Defaults, Schema Validation, LocalStorage & JSON I/O
    ========================================================================== */
 
 (function () {
@@ -7,9 +7,30 @@
 
   const STORAGE_KEY = "uk_household_emergency_book_v1";
 
+  const ALLOWED_LOGO_POSITIONS = ["top-left", "top-center", "top-right", "center", "bottom-left", "bottom-right"];
+  const ALLOWED_GRAPHIC_MODES = ["none", "logo", "fullpage"];
+  const ALLOWED_PAGE_SIZES = ["a4", "a5"];
+  const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
+
+  function isSafeImageDataUrl(url) {
+    if (!url) return true;
+    if (typeof url !== "string") return false;
+    return SAFE_IMAGE_DATA_URL_RE.test(url.trim());
+  }
+
+  function clampNumber(val, min, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
   function createDefaultConfig() {
     const sections = {};
-    window.HEB.DATA.SECTIONS.forEach((s) => { sections[s.id] = true; });
+    const sectionOrder = [];
+    window.HEB.DATA.SECTIONS.forEach((s) => {
+      sections[s.id] = true;
+      sectionOrder.push(s.id);
+    });
 
     const dataSources = {};
     window.HEB.DATA.DATA_SOURCES.forEach((ds) => { dataSources[ds.id] = true; });
@@ -19,6 +40,7 @@
       locationMode: "postcode", // "postcode" | "town"
       locationQuery: "",
       sections,
+      sectionOrder,
       includeDrivingRoutes: false,
       lovedOnes: [], // { id, name, query }
       dataSources,
@@ -36,33 +58,51 @@
         customImageName: ""
       },
       pdf: {
+        pageSize: "a4", // "a4" | "a5"
+        duplexMargins: false,
+        monochrome: false,
+        blankNotesPages: 0, // 0 | 1 | 2
         includeCreationDate: true,
+        includeReviewDate: true,
         includePageNumbers: true,
         includeCoverPageNumber: false
       }
     };
   }
 
+  // Strictly merge only whitelisted keys from defaults (prevents prototype pollution & arbitrary key injection)
   function deepMerge(defaults, saved) {
-    if (!saved || typeof saved !== "object") return defaults;
-    const out = Object.assign({}, defaults);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaults;
+    const out = {};
     for (const k of Object.keys(defaults)) {
-      if (saved[k] === undefined) continue;
-      if (defaults[k] && typeof defaults[k] === "object" && !Array.isArray(defaults[k])) {
-        out[k] = Object.assign({}, defaults[k], saved[k]);
+      const defVal = defaults[k];
+      const savVal = Object.prototype.hasOwnProperty.call(saved, k) ? saved[k] : undefined;
+      if (savVal === undefined) {
+        out[k] = Array.isArray(defVal) ? defVal.slice() : (defVal && typeof defVal === "object" ? Object.assign({}, defVal) : defVal);
+        continue;
+      }
+      if (defVal && typeof defVal === "object" && !Array.isArray(defVal)) {
+        const nested = {};
+        for (const nk of Object.keys(defVal)) {
+          if (savVal && typeof savVal === "object" && Object.prototype.hasOwnProperty.call(savVal, nk) && savVal[nk] !== undefined) {
+            nested[nk] = savVal[nk];
+          } else {
+            nested[nk] = defVal[nk];
+          }
+        }
+        out[k] = nested;
       } else {
-        out[k] = saved[k];
+        out[k] = savVal;
       }
     }
     return out;
   }
 
-  function migrateConfig(merged, defaults) {
-    // Migrate legacy subtitle with em-dash
+  function migrateAndSanitizeConfig(merged, defaults) {
+    // 1. Legacy migrations
     if (merged.cover && merged.cover.subtitle === "Local maps, critical numbers, first aid & family routes — keep where everyone can find it.") {
       merged.cover.subtitle = defaults.cover.subtitle;
     }
-    // Migrate legacy SVG graphic IDs to Nano Banana artwork IDs
     const logoMap = {
       "swiss-shield": "logo-civic-shield",
       "compass-rose": "logo-compass-rose",
@@ -75,12 +115,86 @@
       "radial-rings": "full-british-coast",
       "uk-graticule": "full-moorland-ridge"
     };
-    if (merged.cover && logoMap[merged.cover.logoGraphicId]) {
+    if (logoMap[merged.cover.logoGraphicId]) {
       merged.cover.logoGraphicId = logoMap[merged.cover.logoGraphicId];
     }
-    if (merged.cover && fullMap[merged.cover.fullPageGraphicId]) {
+    if (fullMap[merged.cover.fullPageGraphicId]) {
       merged.cover.fullPageGraphicId = fullMap[merged.cover.fullPageGraphicId];
     }
+
+    // 2. Strict type & security validation (S1, S2)
+    merged.theme = merged.theme === "dark" ? "dark" : "light";
+    merged.locationMode = merged.locationMode === "town" ? "town" : "postcode";
+    merged.locationQuery = typeof merged.locationQuery === "string" ? merged.locationQuery.slice(0, 120) : "";
+    merged.includeDrivingRoutes = !!merged.includeDrivingRoutes;
+
+    // Sections booleans
+    for (const k of Object.keys(defaults.sections)) {
+      merged.sections[k] = !!merged.sections[k];
+    }
+
+    // Section order: preserve valid user order, append any new sections, deduplicate
+    const validIds = new Set(defaults.sectionOrder);
+    const rawOrder = Array.isArray(merged.sectionOrder) ? merged.sectionOrder : [];
+    const cleanOrder = [];
+    for (const id of rawOrder) {
+      if (typeof id === "string" && validIds.has(id) && !cleanOrder.includes(id)) {
+        cleanOrder.push(id);
+      }
+    }
+    for (const id of defaults.sectionOrder) {
+      if (!cleanOrder.includes(id)) cleanOrder.push(id);
+    }
+    merged.sectionOrder = cleanOrder;
+
+    // Data sources booleans
+    for (const k of Object.keys(defaults.dataSources)) {
+      merged.dataSources[k] = !!merged.dataSources[k];
+    }
+
+    // Loved ones array validation
+    if (!Array.isArray(merged.lovedOnes)) {
+      merged.lovedOnes = [];
+    } else {
+      merged.lovedOnes = merged.lovedOnes
+        .filter((x) => x && typeof x === "object")
+        .slice(0, 20)
+        .map((x, idx) => ({
+          id: typeof x.id === "string" && x.id.trim() ? x.id.slice(0, 64) : `lv_${Date.now()}_${idx}`,
+          name: typeof x.name === "string" ? x.name.slice(0, 80) : "",
+          query: typeof x.query === "string" ? x.query.slice(0, 120) : ""
+        }));
+    }
+
+    // Cover validation
+    merged.cover.enabled = !!merged.cover.enabled;
+    merged.cover.title = typeof merged.cover.title === "string" ? merged.cover.title.slice(0, 120) : defaults.cover.title;
+    merged.cover.subtitle = typeof merged.cover.subtitle === "string" ? merged.cover.subtitle.slice(0, 240) : defaults.cover.subtitle;
+    merged.cover.graphicMode = ALLOWED_GRAPHIC_MODES.includes(merged.cover.graphicMode) ? merged.cover.graphicMode : defaults.cover.graphicMode;
+    merged.cover.logoPosition = ALLOWED_LOGO_POSITIONS.includes(merged.cover.logoPosition) ? merged.cover.logoPosition : defaults.cover.logoPosition;
+    merged.cover.logoSizeMm = clampNumber(merged.cover.logoSizeMm, 18, 60, defaults.cover.logoSizeMm);
+    merged.cover.fullPageOpacity = clampNumber(merged.cover.fullPageOpacity, 5, 45, defaults.cover.fullPageOpacity);
+    merged.cover.logoGraphicId = typeof merged.cover.logoGraphicId === "string" ? merged.cover.logoGraphicId.slice(0, 64) : defaults.cover.logoGraphicId;
+    merged.cover.fullPageGraphicId = typeof merged.cover.fullPageGraphicId === "string" ? merged.cover.fullPageGraphicId.slice(0, 64) : defaults.cover.fullPageGraphicId;
+    merged.cover.customImageName = typeof merged.cover.customImageName === "string" ? merged.cover.customImageName.slice(0, 40) : "";
+
+    if (!isSafeImageDataUrl(merged.cover.customImageDataUrl)) {
+      merged.cover.customImageDataUrl = "";
+      merged.cover.customImageName = "";
+      if (merged.cover.logoGraphicId === "custom") merged.cover.logoGraphicId = defaults.cover.logoGraphicId;
+      if (merged.cover.fullPageGraphicId === "custom") merged.cover.fullPageGraphicId = defaults.cover.fullPageGraphicId;
+    }
+
+    // PDF options validation
+    merged.pdf.pageSize = ALLOWED_PAGE_SIZES.includes(merged.pdf.pageSize) ? merged.pdf.pageSize : "a4";
+    merged.pdf.duplexMargins = !!merged.pdf.duplexMargins;
+    merged.pdf.monochrome = !!merged.pdf.monochrome;
+    merged.pdf.blankNotesPages = Math.round(clampNumber(merged.pdf.blankNotesPages, 0, 2, 0));
+    merged.pdf.includeCreationDate = !!merged.pdf.includeCreationDate;
+    merged.pdf.includeReviewDate = !!merged.pdf.includeReviewDate;
+    merged.pdf.includePageNumbers = !!merged.pdf.includePageNumbers;
+    merged.pdf.includeCoverPageNumber = !!merged.pdf.includeCoverPageNumber;
+
     return merged;
   }
 
@@ -89,7 +203,7 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
-      return migrateConfig(deepMerge(defaults, JSON.parse(raw)), defaults);
+      return migrateAndSanitizeConfig(deepMerge(defaults, JSON.parse(raw)), defaults);
     } catch (_) {
       return defaults;
     }
@@ -98,7 +212,10 @@
   function saveConfig(cfg) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function clearSavedConfig() {
@@ -121,12 +238,20 @@
 
   function importConfigJson(file) {
     return new Promise((resolve, reject) => {
+      if (file && file.size > 4 * 1024 * 1024) {
+        reject(new Error("Configuration file is too large (max 4 MB)."));
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         try {
           const parsed = JSON.parse(String(reader.result || "{}"));
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            reject(new Error("Invalid JSON configuration file."));
+            return;
+          }
           const defaults = createDefaultConfig();
-          resolve(migrateConfig(deepMerge(defaults, parsed), defaults));
+          resolve(migrateAndSanitizeConfig(deepMerge(defaults, parsed), defaults));
         } catch (_) {
           reject(new Error("Invalid JSON configuration file."));
         }
@@ -142,6 +267,7 @@
     saveConfig,
     clearSavedConfig,
     exportConfigJson,
-    importConfigJson
+    importConfigJson,
+    isSafeImageDataUrl
   };
 })();

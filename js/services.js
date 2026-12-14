@@ -452,8 +452,8 @@
     const times = d.time || [];
     if (!times.length) throw new Error("No historical weather data returned.");
 
-    let maxTemp = -99, maxTempDate = "";
-    let minTemp = 99, minTempDate = "";
+    let maxTemp = null, maxTempDate = "";
+    let minTemp = null, minTempDate = "";
     let maxRain = 0, maxRainDate = "";
     let maxWindKmh = 0, maxWindDate = "";
     let totalRain = 0, frostDays = 0, hotDays = 0;
@@ -467,11 +467,11 @@
       const wdir = d.wind_direction_10m_dominant[i];
 
       if (typeof tmax === "number") {
-        if (tmax > maxTemp) { maxTemp = tmax; maxTempDate = times[i]; }
+        if (maxTemp === null || tmax > maxTemp) { maxTemp = tmax; maxTempDate = times[i]; }
         if (tmax >= 30) hotDays++;
       }
       if (typeof tmin === "number") {
-        if (tmin < minTemp) { minTemp = tmin; minTempDate = times[i]; }
+        if (minTemp === null || tmin < minTemp) { minTemp = tmin; minTempDate = times[i]; }
         if (tmin <= 0) frostDays++;
       }
       if (typeof rain === "number") {
@@ -490,6 +490,7 @@
       }
     }
 
+    const yearsCovered = Math.max(1, times.length / 365.25);
     const prevailingDeg = windCount > 0 ? ((Math.atan2(sinSum, cosSum) * 180) / Math.PI + 360) % 360 : 225;
     const prevailingCompass = degToCompass(prevailingDeg);
     const blowsTowardCompass = degToCompass((prevailingDeg + 180) % 360);
@@ -497,16 +498,16 @@
     return {
       periodStart: fmt(start),
       periodEnd: fmt(end),
-      maxTempC: maxTemp.toFixed(1),
-      maxTempDate,
-      minTempC: minTemp.toFixed(1),
-      minTempDate,
+      maxTempC: maxTemp !== null ? maxTemp.toFixed(1) : "N/A",
+      maxTempDate: maxTempDate || "-",
+      minTempC: minTemp !== null ? minTemp.toFixed(1) : "N/A",
+      minTempDate: minTempDate || "-",
       maxRainMm: maxRain.toFixed(1),
-      maxRainDate,
+      maxRainDate: maxRainDate || "-",
       maxWindMph: (maxWindKmh * 0.621371).toFixed(0),
-      maxWindDate,
-      avgAnnualRainMm: Math.round(totalRain / 10),
-      avgFrostDaysPerYear: Math.round(frostDays / 10),
+      maxWindDate: maxWindDate || "-",
+      avgAnnualRainMm: Math.round(totalRain / yearsCovered),
+      avgFrostDaysPerYear: Math.round(frostDays / yearsCovered),
       hotDays30CIn10Yrs: hotDays,
       prevailingWindDeg: Math.round(prevailingDeg),
       prevailingWindFrom: prevailingCompass,
@@ -515,13 +516,30 @@
   }
 
   // Environment Agency Flood Monitoring (England — 12s timeout + Promise.allSettled + automatic retry)
+  // Plus nation-specific portal & phone details for Scotland (SEPA), Wales (NRW), and Northern Ireland (DfI)
   async function fetchEaFloodData(lat, lon, country) {
+    const portals = (window.HEB.DATA && window.HEB.DATA.UK_FLOOD_PORTALS) || {};
     if (country && !country.toLowerCase().includes("england")) {
+      const cLower = country.toLowerCase();
+      const nationKey = cLower.includes("scotland")
+        ? "Scotland"
+        : cLower.includes("wales")
+          ? "Wales"
+          : cLower.includes("northern ireland")
+            ? "Northern Ireland"
+            : null;
+      const portal = nationKey ? portals[nationKey] : null;
       return {
         status: "outside-england",
+        authority: portal ? portal.authority : `${country} Flood Authority`,
+        phone: portal ? portal.phone : "0345 988 1188",
+        portalUrl: portal ? portal.url : "",
+        portalLabel: portal ? portal.label : "",
         activeAlerts: [],
         stations: [],
-        note: `Live Environment Agency gauge data covers England. For ${country}, call your regional Floodline (listed in Section 03).`
+        note: portal
+          ? `Live Environment Agency gauge API covers England. For ${nationKey}, check ${portal.authority} live warnings at ${portal.label} or call ${portal.phone} (24/7).`
+          : `Live Environment Agency gauge data covers England. For ${country}, call your regional Floodline (listed in the Local Directory).`
       };
     }
 

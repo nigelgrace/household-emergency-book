@@ -10,8 +10,8 @@
   let guideData = null;
   let guideDirty = false;
   let isGenerating = false;
-  let rebuildTimer = null;
   let lastLogMap = {};
+  let dragState = { kind: null, id: null };
 
   const $ = (id) => document.getElementById(id);
 
@@ -20,25 +20,73 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
-  function scheduleAutoRebuild() {
-    if (!guideData) return;
-    clearTimeout(rebuildTimer);
-    rebuildTimer = setTimeout(() => {
-      if (!isGenerating && guideDirty && (config.locationQuery || "").trim()) {
-        generateGuide(false, true);
-      }
-    }, 450);
+  function getOrderedSections() {
+    const map = new Map(window.HEB.DATA.SECTIONS.map((s) => [s.id, s]));
+    const order = Array.isArray(config.sectionOrder) && config.sectionOrder.length
+      ? config.sectionOrder
+      : window.HEB.DATA.SECTIONS.map((s) => s.id);
+    const ordered = [];
+    for (const id of order) {
+      if (map.has(id)) ordered.push(map.get(id));
+    }
+    for (const s of window.HEB.DATA.SECTIONS) {
+      if (!ordered.includes(s)) ordered.push(s);
+    }
+    return ordered;
   }
 
-  function persist(markDirty, autoRebuild) {
-    window.HEB.STATE.saveConfig(config);
+  function countOverpassRecords(res) {
+    if (!res) return 0;
+    return (
+      (res.hospitals ? res.hospitals.length : 0) +
+      (res.gps ? res.gps.length : 0) +
+      (res.pharmacies ? res.pharmacies.length : 0) +
+      (res.policeStations ? res.policeStations.length : 0) +
+      (res.fireStations ? res.fireStations.length : 0) +
+      (res.waterSources ? res.waterSources.length : 0) +
+      (res.hazards ? res.hazards.length : 0)
+    );
+  }
+
+  function syncActiveSources(g) {
+    if (!g) return;
+    const src = config.dataSources;
+    const ids = [];
+    if (g.home) ids.push(g.home.source === "Postcodes.io" ? "postcodesIo" : "nominatim");
+    if (g.regional && src.ukUtilities) ids.push("ukUtilities");
+    const needsOverpass = config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras;
+    if (needsOverpass && g.overpass && src.overpass) ids.push("overpass");
+    if (config.sections.localDirectory && g.police && src.policeUk) ids.push("policeUk");
+    if ((config.sections.hazards || config.sections.weather) && g.weather && src.openMeteo) ids.push("openMeteo");
+    if (config.sections.hazards && g.flood && g.flood.status === "live" && src.eaFlood) ids.push("eaFlood");
+    if (config.sections.hazards && g.nuclearSites && g.nuclearSites.length && src.onrNuclear) ids.push("onrNuclear");
+    if (config.sections.routes && g.routes && g.routes.length && src.osrmRouting) ids.push("osrmRouting");
+    if ((config.sections.localDirectory || config.sections.hazards || (config.sections.routes && g.routes && g.routes.length)) && src.mapTiles) {
+      ids.push("mapTiles");
+    }
+    if (src.ukGuidance) ids.push("ukGuidance");
+    if (src.redCross72h && config.sections.checklists) ids.push("redCross72h");
+    if (src.ukCmoScripts && config.sections.cmoScripts) ids.push("ukCmoScripts");
+
+    const uniqueIds = Array.from(new Set(ids));
+    g.activeSourceIds = uniqueIds;
+    g.activeSourceObjects = window.HEB.DATA.DATA_SOURCES.filter((ds) => uniqueIds.includes(ds.id));
+    g.activeSourceNames = g.activeSourceObjects.map((d) => d.name);
+  }
+
+  function persist(markDirty) {
+    const saved = window.HEB.STATE.saveConfig(config);
+    if (!saved) {
+      console.warn("Could not save config to localStorage (storage quota may be full).");
+    }
     if (markDirty && guideData) {
       guideDirty = true;
-      if (autoRebuild) scheduleAutoRebuild();
     }
+    return saved;
   }
 
   function applyTheme() {
@@ -62,11 +110,32 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
+  function getPdfButtonLabel() {
+    const size = config.pdf && config.pdf.pageSize === "a5" ? "A5" : "A4";
+    return `Download ${size} PDF`;
+  }
+
+  function updatePdfButtonLabels() {
+    const label = getPdfButtonLabel();
+    [$("studioExportPdfBtn"), $("exportFromSummaryBtn"), $("pvQuickPdfBtn")].filter(Boolean).forEach((btn) => {
+      if (!btn.disabled || btn.textContent.startsWith("Download ")) {
+        btn.textContent = label;
+      }
+    });
+  }
+
   function setBuildButtonsBusy(busy) {
     [$("generateGuideBtn"), $("generateGuideBottomBtn")].filter(Boolean).forEach((btn) => {
       btn.disabled = busy;
       btn.textContent = busy ? "Building guide..." : "Build emergency guide";
     });
+  }
+
+  function moveArrayItem(arr, fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) return false;
+    const [item] = arr.splice(fromIdx, 1);
+    arr.splice(toIdx, 0, item);
+    return true;
   }
 
   // =========================================================================
@@ -87,14 +156,18 @@
       $("locationHint").textContent = "No postcode needed. The centre of this UK city or town will be used as your starting point.";
     }
 
+    const ordered = getOrderedSections();
     const grid = $("sectionToggleGrid");
-    grid.innerHTML = window.HEB.DATA.SECTIONS.map((s) => {
+    grid.innerHTML = ordered.map((s, idx) => {
       const checked = !!config.sections[s.id];
       return `
-        <div class="toggle-row ${checked ? "" : "is-off"}">
-          <div>
-            <div class="toggle-row-title">${escapeHtml(s.title)}</div>
-            <p class="toggle-row-desc">${escapeHtml(s.desc)}</p>
+        <div class="toggle-row ${checked ? "" : "is-off"}" draggable="true" data-sec-row="${s.id}">
+          <div class="reorder-row-main">
+            <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+            <div>
+              <div class="toggle-row-title">${escapeHtml(s.title)}</div>
+              <p class="toggle-row-desc">${escapeHtml(s.desc)}</p>
+            </div>
           </div>
           <label class="switch" aria-label="Toggle ${escapeHtml(s.title)}">
             <input type="checkbox" data-section-toggle="${s.id}" ${checked ? "checked" : ""}>
@@ -106,10 +179,48 @@
 
     grid.querySelectorAll("input[data-section-toggle]").forEach((cb) => {
       cb.addEventListener("change", () => {
-        config.sections[cb.dataset.sectionToggle] = cb.checked;
-        persist(true, true);
+        const secId = cb.dataset.sectionToggle;
+        config.sections[secId] = cb.checked;
+        persist(false);
         renderBuilder();
         updateSummaryPanel();
+        if (guideData) {
+          refreshMissingForEnabledSections();
+        }
+      });
+    });
+
+    grid.querySelectorAll(".toggle-row[data-sec-row]").forEach((row) => {
+      row.addEventListener("dragstart", (e) => {
+        dragState = { kind: "section", id: row.dataset.secRow };
+        row.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", row.dataset.secRow);
+        }
+      });
+      row.addEventListener("dragend", () => {
+        row.classList.remove("is-dragging");
+        grid.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+        dragState = { kind: null, id: null };
+      });
+      row.addEventListener("dragover", (e) => {
+        if (dragState.kind !== "section" || dragState.id === row.dataset.secRow) return;
+        e.preventDefault();
+        row.classList.add("drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        row.classList.remove("drag-over");
+        if (dragState.kind !== "section" || !dragState.id) return;
+        const fromIdx = config.sectionOrder.indexOf(dragState.id);
+        const toIdx = config.sectionOrder.indexOf(row.dataset.secRow);
+        if (moveArrayItem(config.sectionOrder, fromIdx, toIdx)) {
+          persist(false);
+          renderBuilder();
+          if (guideData) renderGuidePreview();
+        }
       });
     });
 
@@ -120,6 +231,16 @@
     updateSummaryPanel();
   }
 
+  function syncRoutesOrderToConfig() {
+    if (!guideData || !Array.isArray(guideData.routes) || !guideData.routes.length) return;
+    const orderIdx = new Map(config.lovedOnes.map((lv, i) => [lv.id, i]));
+    guideData.routes.sort((a, b) => {
+      const ia = orderIdx.has(a.lovedId) ? orderIdx.get(a.lovedId) : 999;
+      const ib = orderIdx.has(b.lovedId) ? orderIdx.get(b.lovedId) : 999;
+      return ia - ib;
+    });
+  }
+
   function renderLovedOnesList() {
     const list = $("lovedOnesList");
     if (!config.lovedOnes.length) {
@@ -128,19 +249,22 @@
     }
 
     list.innerHTML = config.lovedOnes.map((item, idx) => `
-      <div class="loved-row" data-loved-id="${item.id}">
+      <div class="loved-row" draggable="true" data-loved-id="${escapeHtml(item.id)}">
         <div class="loved-row-head">
-          <span class="loved-row-label">Destination ${idx + 1}</span>
-          <button type="button" class="btn-link btn-link-danger" data-remove-loved="${item.id}">Remove</button>
+          <div style="display:inline-flex;align-items:center;gap:8px">
+            <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+            <span class="loved-row-label">Destination ${idx + 1}</span>
+          </div>
+          <button type="button" class="btn-link btn-link-danger" data-remove-loved="${escapeHtml(item.id)}">Remove</button>
         </div>
         <div class="field-row">
           <div class="field">
             <label class="field-label">Name</label>
-            <input type="text" class="input" data-loved-field="name" data-loved-id="${item.id}" value="${escapeHtml(item.name)}" placeholder="e.g. Mum and Dad, Grandma, Sam">
+            <input type="text" class="input" data-loved-field="name" data-loved-id="${escapeHtml(item.id)}" value="${escapeHtml(item.name)}" placeholder="e.g. Mum and Dad, Grandma, Sam">
           </div>
           <div class="field">
             <label class="field-label">UK postcode or town</label>
-            <input type="text" class="input" data-loved-field="query" data-loved-id="${item.id}" value="${escapeHtml(item.query)}" placeholder="e.g. OX1 2JD or Bristol">
+            <input type="text" class="input" data-loved-field="query" data-loved-id="${escapeHtml(item.id)}" value="${escapeHtml(item.query)}" placeholder="e.g. OX1 2JD or Bristol">
           </div>
         </div>
       </div>
@@ -159,10 +283,56 @@
 
     list.querySelectorAll("button[data-remove-loved]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        config.lovedOnes = config.lovedOnes.filter((x) => x.id !== btn.dataset.removeLoved);
-        persist(true);
+        const removeId = btn.dataset.removeLoved;
+        config.lovedOnes = config.lovedOnes.filter((x) => x.id !== removeId);
+        if (guideData && Array.isArray(guideData.routes)) {
+          guideData.routes = guideData.routes.filter((r) => r.lovedId !== removeId);
+          guideData.routeErrors = (guideData.routeErrors || []).filter((e) => e.lovedId !== removeId);
+          syncActiveSources(guideData);
+          renderGuidePreview();
+        }
+        persist(false);
         renderLovedOnesList();
         updateSummaryPanel();
+      });
+    });
+
+    list.querySelectorAll(".loved-row[data-loved-id]").forEach((row) => {
+      row.addEventListener("dragstart", (e) => {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
+          e.preventDefault();
+          return;
+        }
+        dragState = { kind: "loved", id: row.dataset.lovedId };
+        row.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", row.dataset.lovedId);
+        }
+      });
+      row.addEventListener("dragend", () => {
+        row.classList.remove("is-dragging");
+        list.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+        dragState = { kind: null, id: null };
+      });
+      row.addEventListener("dragover", (e) => {
+        if (dragState.kind !== "loved" || dragState.id === row.dataset.lovedId) return;
+        e.preventDefault();
+        row.classList.add("drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        row.classList.remove("drag-over");
+        if (dragState.kind !== "loved" || !dragState.id) return;
+        const fromIdx = config.lovedOnes.findIndex((x) => x.id === dragState.id);
+        const toIdx = config.lovedOnes.findIndex((x) => x.id === row.dataset.lovedId);
+        if (moveArrayItem(config.lovedOnes, fromIdx, toIdx)) {
+          persist(false);
+          syncRoutesOrderToConfig();
+          renderLovedOnesList();
+          if (guideData) renderGuidePreview();
+        }
       });
     });
   }
@@ -184,18 +354,19 @@
     const hasGuide = !!guideData;
     $("exportFromSummaryBtn").disabled = !hasGuide;
     $("openPreviewFromSummaryBtn").disabled = !hasGuide;
+    updatePdfButtonLabels();
   }
 
   // =========================================================================
-  // 2. GUIDE GENERATION PIPELINE + FORCE RETRY
+  // 2. GUIDE GENERATION PIPELINE, SMART INCREMENTAL REFRESH & FULL RETRY
   // =========================================================================
   function renderFetchLog() {
     const html = Object.entries(lastLogMap).map(([key, it]) => `
       <li>
         <span>${escapeHtml(it.label)}</span>
-        <span style="display:inline-flex;align-items:center;gap:8px">
-          <span class="tabular fetch-status-${it.state}">${escapeHtml(it.detail)}</span>
-          ${it.canRetry ? `<button type="button" class="btn-link" data-retry-source="${key}" style="padding:0">Retry</button>` : ""}
+        <span class="fetch-log-right">
+          <span class="tabular fetch-status-${escapeHtml(it.state)}">${escapeHtml(it.detail)}</span>
+          ${it.canRetry ? `<button type="button" class="btn-link" data-retry-source="${escapeHtml(key)}" style="padding:0">Retry</button>` : ""}
         </span>
       </li>
     `).join("");
@@ -214,46 +385,252 @@
     renderFetchLog();
   }
 
+  async function buildRoutesForDestinations(home, validLoved, src) {
+    const S = window.HEB.SERVICES;
+    const routes = [];
+    const routeErrors = [];
+    for (const lv of validLoved) {
+      try {
+        const dest = await S.resolveUkLocation(lv.query, null, src);
+        dest.customName = (lv.name || "").trim() || dest.town || lv.query;
+        const walking = await S.fetchRoute(home, dest, "walking", src.osrmRouting);
+        const walkingMap = await window.HEB.MAPS.renderRouteMap(home, dest, walking, src.mapTiles);
+
+        let driving = null, drivingMap = null;
+        if (config.includeDrivingRoutes) {
+          driving = await S.fetchRoute(home, dest, "driving", src.osrmRouting);
+          drivingMap = await window.HEB.MAPS.renderRouteMap(home, dest, driving, src.mapTiles);
+        }
+        routes.push({ lovedId: lv.id, query: lv.query, dest, walking, walkingMap, driving, drivingMap });
+      } catch (err) {
+        routeErrors.push({
+          lovedId: lv.id,
+          name: (lv.name || "").trim() || lv.query,
+          query: lv.query,
+          reason: (err && err.message) || "Could not locate or route to this destination."
+        });
+      }
+    }
+    return { routes, routeErrors };
+  }
+
+  // Smart incremental refresh: only fetch missing sources/maps required by newly enabled sections
+  async function refreshMissingForEnabledSections() {
+    if (!guideData || isGenerating) return;
+    const S = window.HEB.SERVICES;
+    const src = config.dataSources;
+    const home = guideData.home;
+
+    const needsOverpass = (config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras) && src.overpass && !guideData.overpass;
+    const needsPolice = config.sections.localDirectory && src.policeUk && !guideData.police;
+    const needsWeather = (config.sections.hazards || config.sections.weather) && src.openMeteo && !guideData.weather;
+    const needsFlood = config.sections.hazards && src.eaFlood && !guideData.flood;
+    const needsNuclear = config.sections.hazards && src.onrNuclear && (!guideData.nuclearSites || !guideData.nuclearSites.length);
+    const validLoved = config.sections.routes ? config.lovedOnes.filter((l) => (l.query || "").trim().length > 0) : [];
+    const existingRouteIds = new Set((guideData.routes || []).map((r) => r.lovedId));
+    const missingLoved = validLoved.filter((lv) => !existingRouteIds.has(lv.id));
+    const needsLocalMap = config.sections.localDirectory && (!guideData.maps || !guideData.maps.local);
+    const needsHazardMap = config.sections.hazards && (!guideData.maps || !guideData.maps.hazards);
+
+    // Zero network work needed (e.g. toggling static sections or turning sections off)
+    if (!needsOverpass && !needsPolice && !needsWeather && !needsFlood && !needsNuclear && !missingLoved.length && !needsLocalMap && !needsHazardMap) {
+      syncActiveSources(guideData);
+      renderGuidePreview();
+      renderCoverStudio();
+      return;
+    }
+
+    isGenerating = true;
+    setBuildButtonsBusy(true);
+    try {
+      const tasks = [];
+      let osmUpdated = false;
+      let weatherUpdated = false;
+
+      if (needsOverpass) {
+        setLogItem("osm", "OpenStreetMap Overpass", "busy", "Querying...");
+        tasks.push(
+          S.fetchOverpassLocalData(home.lat, home.lon)
+            .then((res) => {
+              guideData.overpass = res;
+              osmUpdated = true;
+              const count = countOverpassRecords(res);
+              setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`);
+            })
+            .catch(() => setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true))
+        );
+      }
+
+      if (needsPolice) {
+        setLogItem("police", "Data.police.uk", "busy", "Looking up...");
+        tasks.push(
+          S.fetchPoliceNeighbourhood(home.lat, home.lon, home)
+            .then((res) => {
+              guideData.police = res;
+              const detailLabel = res.source === "Postcodes.io" ? `${res.forceName} (via Postcodes.io)` : res.forceName;
+              setLogItem("police", "Data.police.uk", "ok", detailLabel);
+            })
+            .catch(() => setLogItem("police", "Data.police.uk", "warn", "Unavailable", true))
+        );
+      }
+
+      if (needsWeather) {
+        setLogItem("weather", "Open-Meteo archive", "busy", "Analysing...");
+        tasks.push(
+          S.fetchWeatherAndHistory(home.lat, home.lon)
+            .then((res) => {
+              guideData.weather = res;
+              weatherUpdated = true;
+              setLogItem("weather", "Open-Meteo archive", "ok", `Wind ${res.prevailingWindFrom}`);
+            })
+            .catch(() => setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable", true))
+        );
+      }
+
+      if (needsFlood) {
+        setLogItem("flood", "EA Flood Monitoring", "busy", "Checking...");
+        tasks.push(
+          S.fetchEaFloodData(home.lat, home.lon, home.country)
+            .then((res) => {
+              guideData.flood = res;
+              if (res.status === "live") {
+                setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`);
+              } else if (res.status === "outside-england") {
+                setLogItem("flood", "EA Flood Monitoring", "ok", res.authority || "Regional Floodline");
+              } else {
+                setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
+              }
+            })
+        );
+      }
+
+      await Promise.all(tasks);
+
+      if (needsNuclear || (config.sections.hazards && src.onrNuclear && weatherUpdated)) {
+        guideData.nuclearSites = S.computeNearbyNuclearSites(home.lat, home.lon, guideData.weather && guideData.weather.prevailingWindFrom);
+      }
+
+      if (missingLoved.length) {
+        setLogItem("routes", "Routes to loved ones", "busy", "Routing...");
+        const built = await buildRoutesForDestinations(home, missingLoved, src);
+        guideData.routes = (guideData.routes || []).concat(built.routes);
+        guideData.routeErrors = (guideData.routeErrors || []).filter((e) => !missingLoved.some((m) => m.id === e.lovedId)).concat(built.routeErrors);
+        syncRoutesOrderToConfig();
+        const readyCount = guideData.routes.length;
+        const hasErr = guideData.routeErrors.length > 0;
+        setLogItem("routes", "Routes to loved ones", hasErr ? "warn" : "ok", `${readyCount} of ${validLoved.length} ready`, hasErr);
+      }
+
+      guideData.maps = guideData.maps || {};
+      if (needsLocalMap || (config.sections.localDirectory && osmUpdated)) {
+        setLogItem("maps", "Map rendering", "busy", "Drawing...");
+        guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, guideData.overpass, src.mapTiles);
+        setLogItem("maps", "Map rendering", "ok", "Ready");
+      }
+      if (needsHazardMap || (config.sections.hazards && (osmUpdated || weatherUpdated))) {
+        setLogItem("maps", "Map rendering", "busy", "Drawing...");
+        guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(
+          home,
+          guideData.overpass && guideData.overpass.hazards,
+          guideData.nuclearSites,
+          guideData.weather,
+          src.mapTiles
+        );
+        setLogItem("maps", "Map rendering", "ok", "Ready");
+      }
+
+      syncActiveSources(guideData);
+      renderGuidePreview();
+      renderCoverStudio();
+    } finally {
+      isGenerating = false;
+      setBuildButtonsBusy(false);
+    }
+  }
+
   async function retrySingleSource(key) {
     if (!guideData || isGenerating) return;
     const S = window.HEB.SERVICES;
     const home = guideData.home;
+    const src = config.dataSources;
 
-    if (key === "osm") {
-      setLogItem("osm", "OpenStreetMap Overpass", "busy", "Retrying...", false);
-      try {
-        const res = await S.fetchOverpassLocalData(home.lat, home.lon);
-        guideData.overpass = res;
-        if (!guideData.activeSourceIds.includes("overpass")) guideData.activeSourceIds.push("overpass");
-        const count = res.hospitals.length + res.gps.length + res.pharmacies.length + res.waterSources.length + res.hazards.length;
-        setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`, false);
-        if (config.sections.localDirectory) {
-          guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, res, config.dataSources.mapTiles);
+    isGenerating = true;
+    setBuildButtonsBusy(true);
+    try {
+      if (key === "osm") {
+        setLogItem("osm", "OpenStreetMap Overpass", "busy", "Retrying...", false);
+        try {
+          const res = await S.fetchOverpassLocalData(home.lat, home.lon);
+          guideData.overpass = res;
+          const count = countOverpassRecords(res);
+          setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`, false);
+          if (config.sections.localDirectory) {
+            guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, res, src.mapTiles);
+          }
+          if (config.sections.hazards) {
+            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, res.hazards, guideData.nuclearSites, guideData.weather, src.mapTiles);
+          }
+        } catch (_) {
+          setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true);
         }
-        if (config.sections.hazards) {
-          guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, res.hazards, guideData.nuclearSites, guideData.weather, config.dataSources.mapTiles);
+      } else if (key === "flood") {
+        setLogItem("flood", "EA Flood Monitoring", "busy", "Retrying...", false);
+        const res = await S.fetchEaFloodData(home.lat, home.lon, home.country);
+        guideData.flood = res;
+        if (res.status === "live") {
+          setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`, false);
+        } else if (res.status === "outside-england") {
+          setLogItem("flood", "EA Flood Monitoring", "ok", res.authority || "Regional Floodline", false);
+        } else {
+          setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
         }
-        renderGuidePreview();
-      } catch (_) {
-        setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true);
+      } else if (key === "police") {
+        setLogItem("police", "Data.police.uk", "busy", "Retrying...", false);
+        try {
+          const res = await S.fetchPoliceNeighbourhood(home.lat, home.lon, home);
+          guideData.police = res;
+          const detailLabel = res.source === "Postcodes.io" ? `${res.forceName} (via Postcodes.io)` : res.forceName;
+          setLogItem("police", "Data.police.uk", "ok", detailLabel, false);
+        } catch (_) {
+          setLogItem("police", "Data.police.uk", "warn", "Unavailable", true);
+        }
+      } else if (key === "weather") {
+        setLogItem("weather", "Open-Meteo archive", "busy", "Retrying...", false);
+        try {
+          const res = await S.fetchWeatherAndHistory(home.lat, home.lon);
+          guideData.weather = res;
+          setLogItem("weather", "Open-Meteo archive", "ok", `Wind ${res.prevailingWindFrom}`, false);
+          if (config.sections.hazards && src.onrNuclear) {
+            guideData.nuclearSites = S.computeNearbyNuclearSites(home.lat, home.lon, res.prevailingWindFrom);
+          }
+          if (config.sections.hazards) {
+            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, guideData.overpass && guideData.overpass.hazards, guideData.nuclearSites, res, src.mapTiles);
+          }
+        } catch (_) {
+          setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable", true);
+        }
+      } else if (key === "routes") {
+        const validLoved = config.sections.routes ? config.lovedOnes.filter((l) => (l.query || "").trim().length > 0) : [];
+        if (validLoved.length) {
+          setLogItem("routes", "Routes to loved ones", "busy", "Retrying...", false);
+          const built = await buildRoutesForDestinations(home, validLoved, src);
+          guideData.routes = built.routes;
+          guideData.routeErrors = built.routeErrors;
+          const hasErr = built.routeErrors.length > 0;
+          setLogItem("routes", "Routes to loved ones", hasErr ? "warn" : "ok", `${built.routes.length} of ${validLoved.length} ready`, hasErr);
+        }
       }
-    } else if (key === "flood") {
-      setLogItem("flood", "EA Flood Monitoring", "busy", "Retrying...", false);
-      const res = await S.fetchEaFloodData(home.lat, home.lon, home.country);
-      guideData.flood = res;
-      if (res.status === "live") {
-        if (!guideData.activeSourceIds.includes("eaFlood")) guideData.activeSourceIds.push("eaFlood");
-        setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`, false);
-      } else {
-        setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
-      }
+
+      syncActiveSources(guideData);
       renderGuidePreview();
+    } finally {
+      isGenerating = false;
+      setBuildButtonsBusy(false);
     }
   }
 
   async function generateGuide(triggeredFromPreview, stayOnCurrentView) {
     if (isGenerating) return;
-    clearTimeout(rebuildTimer);
     const query = ($("locationInput").value || config.locationQuery || "").trim();
     const errBox = $("builderError");
     errBox.classList.add("hidden");
@@ -279,18 +656,15 @@
 
     const src = config.dataSources;
     const S = window.HEB.SERVICES;
-    const activeSourceIds = [];
 
     try {
       setLogItem("geo", "Location lookup", "busy", "Resolving...");
       const home = await S.resolveUkLocation(query, config.locationMode, src);
       setLogItem("geo", "Location lookup", "ok", home.postcode || home.town);
-      activeSourceIds.push(home.source === "Postcodes.io" ? "postcodesIo" : "nominatim");
 
       let regional = null;
       if (src.ukUtilities) {
         regional = window.HEB.DATA.lookupRegionalServices(home.country, home.region, home.council);
-        activeSourceIds.push("ukUtilities");
       }
 
       const needsOverpass = config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras;
@@ -308,8 +682,7 @@
             S.fetchOverpassLocalData(home.lat, home.lon)
               .then((res) => {
                 overpass = res;
-                activeSourceIds.push("overpass");
-                const count = res.hospitals.length + res.gps.length + res.pharmacies.length + res.waterSources.length + res.hazards.length;
+                const count = countOverpassRecords(res);
                 setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`);
               })
               .catch(() => setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true))
@@ -327,14 +700,13 @@
               .then((res) => {
                 police = res;
                 if (res) {
-                  activeSourceIds.push("policeUk");
                   const detailLabel = res.source === "Postcodes.io" ? `${res.forceName} (via Postcodes.io)` : res.forceName;
                   setLogItem("police", "Data.police.uk", "ok", detailLabel);
                 } else {
-                  setLogItem("police", "Data.police.uk", "warn", "Not found");
+                  setLogItem("police", "Data.police.uk", "warn", "Not found", true);
                 }
               })
-              .catch(() => setLogItem("police", "Data.police.uk", "warn", "Unavailable"))
+              .catch(() => setLogItem("police", "Data.police.uk", "warn", "Unavailable", true))
           );
         } else {
           setLogItem("police", "Data.police.uk", "warn", "Disabled");
@@ -348,10 +720,9 @@
             S.fetchWeatherAndHistory(home.lat, home.lon)
               .then((res) => {
                 weather = res;
-                activeSourceIds.push("openMeteo");
                 setLogItem("weather", "Open-Meteo archive", "ok", `Wind ${res.prevailingWindFrom}`);
               })
-              .catch(() => setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable"))
+              .catch(() => setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable", true))
           );
         } else {
           setLogItem("weather", "Open-Meteo archive", "warn", "Disabled");
@@ -366,10 +737,9 @@
               .then((res) => {
                 flood = res;
                 if (res.status === "live") {
-                  activeSourceIds.push("eaFlood");
                   setLogItem("flood", "EA Flood Monitoring", "ok", `${res.activeAlerts.length} alerts, ${res.stations.length} gauges`);
                 } else if (res.status === "outside-england") {
-                  setLogItem("flood", "EA Flood Monitoring", "ok", "Regional Floodline");
+                  setLogItem("flood", "EA Flood Monitoring", "ok", res.authority || "Regional Floodline");
                 } else {
                   setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
                 }
@@ -385,33 +755,21 @@
       let nuclearSites = [];
       if (config.sections.hazards && src.onrNuclear) {
         nuclearSites = S.computeNearbyNuclearSites(home.lat, home.lon, weather && weather.prevailingWindFrom);
-        activeSourceIds.push("onrNuclear");
       }
 
-      const routes = [];
+      let routes = [];
+      let routeErrors = [];
       const validLoved = config.sections.routes
         ? config.lovedOnes.filter((l) => (l.query || "").trim().length > 0)
         : [];
 
       if (validLoved.length) {
         setLogItem("routes", "Routes to loved ones", "busy", "Routing...");
-        for (const lv of validLoved) {
-          try {
-            const dest = await S.resolveUkLocation(lv.query, null, src);
-            dest.customName = (lv.name || "").trim() || dest.town || lv.query;
-            const walking = await S.fetchRoute(home, dest, "walking", src.osrmRouting);
-            const walkingMap = await window.HEB.MAPS.renderRouteMap(home, dest, walking, src.mapTiles);
-
-            let driving = null, drivingMap = null;
-            if (config.includeDrivingRoutes) {
-              driving = await S.fetchRoute(home, dest, "driving", src.osrmRouting);
-              drivingMap = await window.HEB.MAPS.renderRouteMap(home, dest, driving, src.mapTiles);
-            }
-            routes.push({ dest, walking, walkingMap, driving, drivingMap });
-          } catch (_) {}
-        }
-        if (src.osrmRouting) activeSourceIds.push("osrmRouting");
-        setLogItem("routes", "Routes to loved ones", routes.length ? "ok" : "warn", `${routes.length} of ${validLoved.length} ready`);
+        const built = await buildRoutesForDestinations(home, validLoved, src);
+        routes = built.routes;
+        routeErrors = built.routeErrors;
+        const hasErr = routeErrors.length > 0;
+        setLogItem("routes", "Routes to loved ones", hasErr ? "warn" : "ok", `${routes.length} of ${validLoved.length} ready`, hasErr);
       }
 
       const maps = {};
@@ -423,16 +781,8 @@
         if (config.sections.hazards) {
           maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, overpass && overpass.hazards, nuclearSites, weather, src.mapTiles);
         }
-        if (src.mapTiles) activeSourceIds.push("mapTiles");
         setLogItem("maps", "Map rendering", "ok", "Ready");
       }
-
-      if (src.ukGuidance) activeSourceIds.push("ukGuidance");
-      if (src.redCross72h && config.sections.checklists) activeSourceIds.push("redCross72h");
-      if (src.ukCmoScripts && config.sections.cmoScripts) activeSourceIds.push("ukCmoScripts");
-
-      const uniqueIds = Array.from(new Set(activeSourceIds));
-      const activeSourceObjects = window.HEB.DATA.DATA_SOURCES.filter((ds) => uniqueIds.includes(ds.id));
 
       guideData = {
         generatedAt: new Date().toISOString(),
@@ -444,11 +794,13 @@
         flood,
         nuclearSites,
         routes,
+        routeErrors,
         maps,
-        activeSourceIds: uniqueIds,
-        activeSourceObjects,
-        activeSourceNames: activeSourceObjects.map((d) => d.name)
+        activeSourceIds: [],
+        activeSourceObjects: [],
+        activeSourceNames: []
       };
+      syncActiveSources(guideData);
       guideDirty = false;
 
       updateSummaryPanel();
@@ -469,71 +821,11 @@
   }
 
   // =========================================================================
-  // 3. INTERACTIVE GUIDE PREVIEW
+  // 3. INTERACTIVE GUIDE PREVIEW (Respects Custom Section Order)
   // =========================================================================
-  function renderGuidePreview() {
-    const container = $("previewContainer");
-    if (!guideData) {
-      const hasLoc = (config.locationQuery || "").trim().length > 0;
-      container.innerHTML = `
-        <div class="empty-state">
-          <h2>No guide generated yet</h2>
-          <p>${hasLoc
-            ? `Your starting location is set to <strong>${escapeHtml(config.locationQuery)}</strong>. Build your handbook now to inspect local maps, emergency numbers, and routes.`
-            : "Enter a UK postcode or town in the Builder tab, then build your handbook to review maps, local services, and routes here."}</p>
-          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary" id="previewBuildNowBtn">${hasLoc ? "Build emergency guide" : "Go to Builder"}</button>
-            ${hasLoc ? `<button type="button" class="btn-link" id="emptyGoBuilderBtn">Edit settings in Builder</button>` : ""}
-          </div>
-        </div>
-      `;
-      $("previewBuildNowBtn").addEventListener("click", () => {
-        if (hasLoc) generateGuide(true);
-        else switchView("builder");
-      });
-      const b = $("emptyGoBuilderBtn");
-      if (b) b.addEventListener("click", () => switchView("builder"));
-      return;
-    }
-
-    const g = guideData;
-    const enabled = window.HEB.DATA.SECTIONS.filter((s) => config.sections[s.id]);
-    const createdStr = new Date(g.generatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-
-    let html = "";
-    if (guideDirty) {
-      html += `
-        <div class="notice notice-accent" style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-          <div>
-            <div class="notice-title">Your settings have changed</div>
-            Rebuild the guide to refresh this preview and PDF with your latest location, sections, or data sources.
-          </div>
-          <button type="button" class="btn btn-primary" id="previewRebuildBtn">Build emergency guide</button>
-        </div>
-      `;
-    }
-
-    html += `
-      <div class="preview-bar">
-        <div>
-          <div class="preview-loc">${escapeHtml(g.home.label)}</div>
-          <div class="preview-meta">
-            ${g.home.lat.toFixed(5)}°N, ${Math.abs(g.home.lon).toFixed(5)}°${g.home.lon < 0 ? "W" : "E"} · ${escapeHtml(g.home.council || g.home.country)} · Built ${createdStr}
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-          <button type="button" class="btn-link" id="pvOpenStudioBtn">Customise cover</button>
-          <button type="button" class="btn btn-primary" id="pvQuickPdfBtn">Download A4 PDF</button>
-        </div>
-      </div>
-
-      <nav class="preview-jump" aria-label="Guide sections">
-        ${enabled.map((s) => `<a href="#sec-${s.id}">${escapeHtml(s.short)}</a>`).join("")}
-      </nav>
-    `;
-
-    if (config.sections.first10) {
-      html += sectionWrap("first10", "The first 10 minutes", `
+  function renderSectionHtml(secId, g) {
+    if (secId === "first10") {
+      return sectionWrap("first10", "The first 10 minutes", `
         <div class="reading-grid">
           ${window.HEB.DATA.FIRST_10_MINUTES.map((c) => `
             <div class="reading-item">
@@ -545,9 +837,9 @@
       `);
     }
 
-    if (config.sections.firstAid) {
+    if (secId === "firstAid") {
       const fam = window.HEB.DATA.FIRST_AID_METADATA;
-      html += sectionWrap("firstAid", `First aid (Source: ${fam.source}; Retrieved ${fam.retrievedDate})`, `
+      return sectionWrap("firstAid", `First aid (Source: ${fam.source}; Retrieved ${fam.retrievedDate})`, `
         <div class="reading-grid">
           ${window.HEB.DATA.FIRST_AID_GUIDES.map((fa) => `
             <div class="reading-item">
@@ -559,7 +851,7 @@
       `);
     }
 
-    if (config.sections.localDirectory) {
+    if (secId === "localDirectory") {
       const osm = g.overpass;
       const rows = [];
       if (osm) {
@@ -570,7 +862,7 @@
         (osm.fireStations || []).slice(0, 2).forEach((x) => rows.push(["Fire station", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.address || "999"]));
       }
 
-      html += sectionWrap("localDirectory", "Local area, maps, and emergency directory", `
+      return sectionWrap("localDirectory", "Local area, maps, and emergency directory", `
         ${g.maps && g.maps.local ? `
           <div class="map-grid">
             <figure class="map-figure">
@@ -587,7 +879,7 @@
               ${g.regional ? `
                 <tr><td><strong>Electricity network</strong></td><td>${escapeHtml(g.regional.dno)}</td><td>${escapeHtml(g.regional.dnoReporting)}</td></tr>
                 <tr><td><strong>Water company</strong></td><td>${escapeHtml(g.regional.water)}</td><td>Mains water supply and leaks</td></tr>
-                <tr><td><strong>${escapeHtml(g.regional.floodAuthority)}</strong></td><td>${escapeHtml(g.regional.floodPhone)}</td><td>24/7 flood advice</td></tr>
+                <tr><td><strong>${escapeHtml(g.regional.floodAuthority)}</strong></td><td>${escapeHtml(g.regional.floodPhone)}</td><td>24/7 flood advice${g.regional.floodWeb ? ` · ${escapeHtml(g.regional.floodWeb)}` : ""}</td></tr>
                 <tr><td><strong>BBC Local Radio</strong></td><td>${escapeHtml(g.regional.bbcLocal)}</td><td>County flood, road, and utility updates</td></tr>
                 <tr><td><strong>National Emergency Radio</strong></td><td>${escapeHtml(g.regional.bbcNational)}</td><td>Power-resilient national broadcasts</td></tr>
               ` : ""}
@@ -616,13 +908,13 @@
       `);
     }
 
-    if (config.sections.hazards) {
-      html += sectionWrap("hazards", "Hazards, flood risk, and shelter zones", `
+    if (secId === "hazards") {
+      return sectionWrap("hazards", "Hazards, flood risk, and shelter zones", `
         ${g.maps && g.maps.hazards ? `
           <div class="map-grid">
             <figure class="map-figure">
               <img src="${g.maps.hazards}" alt="2, 5, and 10 mile hazard ring map">
-              <figcaption><span>2, 5, and 10 mile concentric rings around home.</span><span class="tabular">${g.weather ? `Prevailing wind: ${g.weather.prevailingWindFrom} toward ${g.weather.prevailingWindToward}` : ""}</span></figcaption>
+              <figcaption><span>2, 5, and 10 mile concentric rings around home.</span><span class="tabular">${g.weather ? `Prevailing wind: ${escapeHtml(g.weather.prevailingWindFrom)} toward ${escapeHtml(g.weather.prevailingWindToward)}` : ""}</span></figcaption>
             </figure>
           </div>
         ` : ""}
@@ -631,7 +923,7 @@
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Site</th><th>Type</th><th>Distance and bearing</th><th>Wind relationship</th></tr></thead>
-              <tbody>${g.nuclearSites.map((n) => `<tr><td><strong>${escapeHtml(n.name)}</strong></td><td>${escapeHtml(n.type)}</td><td>${n.distMi.toFixed(1)} mi ${n.compass}</td><td>${escapeHtml(n.downwindNote)}</td></tr>`).join("")}</tbody>
+              <tbody>${g.nuclearSites.map((n) => `<tr><td><strong>${escapeHtml(n.name)}</strong></td><td>${escapeHtml(n.type)}</td><td>${n.distMi.toFixed(1)} mi ${escapeHtml(n.compass)}</td><td>${escapeHtml(n.downwindNote)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
@@ -640,17 +932,21 @@
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Facility</th><th>Category</th><th>Distance and bearing</th></tr></thead>
-              <tbody>${g.overpass.hazards.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong></td><td>${escapeHtml(h.kind)}</td><td>${h.distMi.toFixed(1)} mi ${h.compass}</td></tr>`).join("")}</tbody>
+              <tbody>${g.overpass.hazards.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong></td><td>${escapeHtml(h.kind)}</td><td>${h.distMi.toFixed(1)} mi ${escapeHtml(h.compass)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
         ${g.flood ? `
-          <div class="notice"><div class="notice-title">Flood monitoring</div>${escapeHtml(g.flood.note)}</div>
+          <div class="notice">
+            <div class="notice-title">Flood monitoring</div>
+            <div>${escapeHtml(g.flood.note)}</div>
+            ${g.flood.portalUrl ? `<div style="margin-top:6px"><a href="${escapeHtml(g.flood.portalUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink);font-weight:600">${escapeHtml(g.flood.portalUrl)}</a></div>` : ""}
+          </div>
           ${g.flood.stations && g.flood.stations.length ? `
             <div class="table-wrap">
               <table class="data-table">
                 <thead><tr><th>Monitoring station</th><th>River / waterbody</th><th>Distance</th></tr></thead>
-                <tbody>${g.flood.stations.map((s) => `<tr><td><strong>${escapeHtml(s.label)}</strong></td><td>${escapeHtml(s.riverName || s.town || "-")}</td><td>${s.distMi ? `${s.distMi} mi` : "-"}</td></tr>`).join("")}</tbody>
+                <tbody>${g.flood.stations.map((s) => `<tr><td><strong>${escapeHtml(s.label)}</strong></td><td>${escapeHtml(s.riverName || s.town || "-")}</td><td>${s.distMi ? `${escapeHtml(s.distMi)} mi` : "-"}</td></tr>`).join("")}</tbody>
               </table>
             </div>
           ` : ""}
@@ -658,8 +954,8 @@
       `);
     }
 
-    if (config.sections.procedures) {
-      html += sectionWrap("procedures", "Specific UK emergency procedures", `
+    if (secId === "procedures") {
+      return sectionWrap("procedures", "Specific UK emergency procedures", `
         <div class="reading-grid">
           ${window.HEB.DATA.UK_PROCEDURES.map((p) => `
             <div class="reading-item">
@@ -671,16 +967,16 @@
       `);
     }
 
-    if (config.sections.waterFood) {
+    if (secId === "waterFood") {
       const filterImg = window.HEB.GRAPHICS.getDiagramDataUrl("water-filter");
       const tarpImg = window.HEB.GRAPHICS.getDiagramDataUrl("rain-tarp");
-      html += sectionWrap("waterFood", "Water, food, and sanitation", `
+      return sectionWrap("waterFood", "Water, food, and sanitation", `
         ${g.overpass && g.overpass.waterSources && g.overpass.waterSources.length ? `
           <h3>Nearest mapped potential water sources</h3>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Name</th><th>Type</th><th>Distance and bearing</th></tr></thead>
-              <tbody>${g.overpass.waterSources.map((w) => `<tr><td><strong>${escapeHtml(w.name)}</strong></td><td>${escapeHtml(w.kind)}</td><td>${w.distMi.toFixed(1)} mi ${w.compass}</td></tr>`).join("")}</tbody>
+              <tbody>${g.overpass.waterSources.map((w) => `<tr><td><strong>${escapeHtml(w.name)}</strong></td><td>${escapeHtml(w.kind)}</td><td>${w.distMi.toFixed(1)} mi ${escapeHtml(w.compass)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
@@ -699,8 +995,8 @@
       `);
     }
 
-    if (config.sections.warmthRadio) {
-      html += sectionWrap("warmthRadio", "Warmth, light, and emergency radio", `
+    if (secId === "warmthRadio") {
+      return sectionWrap("warmthRadio", "Warmth, light, and emergency radio", `
         ${g.regional ? `
           <div class="notice" style="margin-bottom:20px">
             <div class="notice-title">Emergency FM radio frequencies</div>
@@ -716,9 +1012,9 @@
       `);
     }
 
-    if (config.sections.cmoScripts) {
+    if (secId === "cmoScripts") {
       const cmo = window.HEB.DATA.UK_CMO_SCRIPTS;
-      html += sectionWrap("cmoScripts", "UK Government power outage radio scripts (UK CMOs)", `
+      return sectionWrap("cmoScripts", "UK Government power outage radio scripts (UK CMOs)", `
         <p class="block-desc">${escapeHtml(cmo.attribution)}</p>
         <div class="reading-grid">
           ${cmo.scripts.map((sc) => `
@@ -732,18 +1028,28 @@
       `);
     }
 
-    if (config.sections.routes) {
-      html += sectionWrap("routes", "Routes to loved ones", !g.routes.length
+    if (secId === "routes") {
+      const errBanner = g.routeErrors && g.routeErrors.length ? `
+        <div class="notice notice-accent" style="margin-bottom:20px">
+          <div class="notice-title">Some destinations could not be routed</div>
+          <ul style="margin:6px 0 8px;padding-left:18px">
+            ${g.routeErrors.map((e) => `<li><strong>${escapeHtml(e.name)}</strong> (${escapeHtml(e.query)}): ${escapeHtml(e.reason)}</li>`).join("")}
+          </ul>
+          <button type="button" class="btn-link" id="pvRetryRoutesBtn">Retry routes</button>
+        </div>
+      ` : "";
+
+      const body = !g.routes.length && !(g.routeErrors && g.routeErrors.length)
         ? `<div class="notice">No loved-one destinations were entered. Add named postcodes or towns in the Builder tab to generate custom walking and driving route maps.</div>`
-        : g.routes.map((rt) => `
+        : errBanner + g.routes.map((rt) => `
             <div style="padding-bottom:28px;margin-bottom:28px;border-bottom:1px solid var(--line-subtle)">
               <h3 style="margin-top:0">${escapeHtml(rt.dest.customName)} (${escapeHtml(rt.dest.label)})</h3>
               <p class="field-hint" style="margin-bottom:14px">
-                Walking distance: <strong>${rt.walking.distMi} miles</strong>. Adult pace: ${escapeHtml(rt.walking.adultWalkTime)}. Family pace: ${escapeHtml(rt.walking.familyWalkTime)}.
+                Walking distance: <strong>${escapeHtml(rt.walking.distMi)} miles</strong>. Adult pace: ${escapeHtml(rt.walking.adultWalkTime)}. Family pace: ${escapeHtml(rt.walking.familyWalkTime)}.
               </p>
               <div class="map-grid">
-                ${rt.walkingMap ? `<figure class="map-figure"><img src="${rt.walkingMap}" alt="Walking route"><figcaption><span>Walking route (avoids motorways)</span><span class="tabular">${rt.walking.distMi} mi</span></figcaption></figure>` : ""}
-                ${rt.drivingMap ? `<figure class="map-figure"><img src="${rt.drivingMap}" alt="Driving route"><figcaption><span>Driving route</span><span class="tabular">${rt.driving.distMi} mi, ${escapeHtml(rt.driving.driveTime)}</span></figcaption></figure>` : ""}
+                ${rt.walkingMap ? `<figure class="map-figure"><img src="${rt.walkingMap}" alt="Walking route"><figcaption><span>Walking route (avoids motorways)</span><span class="tabular">${escapeHtml(rt.walking.distMi)} mi</span></figcaption></figure>` : ""}
+                ${rt.drivingMap ? `<figure class="map-figure"><img src="${rt.drivingMap}" alt="Driving route"><figcaption><span>Driving route</span><span class="tabular">${escapeHtml(rt.driving.distMi)} mi, ${escapeHtml(rt.driving.driveTime)}</span></figcaption></figure>` : ""}
               </div>
               ${rt.walking.stopovers && rt.walking.stopovers.length ? `
                 <div class="table-wrap">
@@ -754,22 +1060,23 @@
                 </div>
               ` : ""}
             </div>
-          `).join("")
-      );
+          `).join("");
+
+      return sectionWrap("routes", "Routes to loved ones", body);
     }
 
-    if (config.sections.weather) {
-      html += sectionWrap("weather", "Local weather profile and 10-year extremes", `
+    if (secId === "weather") {
+      return sectionWrap("weather", "Local weather profile and 10-year extremes", `
         ${g.weather ? `
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>10-year local metric</th><th>Recorded value</th><th>Date or period</th></tr></thead>
               <tbody>
-                <tr><td><strong>Highest daily temperature</strong></td><td>${g.weather.maxTempC} °C</td><td>${g.weather.maxTempDate}</td></tr>
-                <tr><td><strong>Lowest daily temperature</strong></td><td>${g.weather.minTempC} °C</td><td>${g.weather.minTempDate}</td></tr>
-                <tr><td><strong>Wettest single day</strong></td><td>${g.weather.maxRainMm} mm</td><td>${g.weather.maxRainDate}</td></tr>
-                <tr><td><strong>Strongest wind speed</strong></td><td>${g.weather.maxWindMph} mph</td><td>${g.weather.maxWindDate}</td></tr>
-                <tr><td><strong>Average rainfall and frost days</strong></td><td>${g.weather.avgAnnualRainMm} mm / ${g.weather.avgFrostDaysPerYear} frost days per year</td><td>${g.weather.periodStart} to ${g.weather.periodEnd}</td></tr>
+                <tr><td><strong>Highest daily temperature</strong></td><td>${escapeHtml(g.weather.maxTempC)} °C</td><td>${escapeHtml(g.weather.maxTempDate)}</td></tr>
+                <tr><td><strong>Lowest daily temperature</strong></td><td>${escapeHtml(g.weather.minTempC)} °C</td><td>${escapeHtml(g.weather.minTempDate)}</td></tr>
+                <tr><td><strong>Wettest single day</strong></td><td>${escapeHtml(g.weather.maxRainMm)} mm</td><td>${escapeHtml(g.weather.maxRainDate)}</td></tr>
+                <tr><td><strong>Strongest wind speed</strong></td><td>${escapeHtml(g.weather.maxWindMph)} mph</td><td>${escapeHtml(g.weather.maxWindDate)}</td></tr>
+                <tr><td><strong>Average rainfall and frost days</strong></td><td>${escapeHtml(g.weather.avgAnnualRainMm)} mm / ${escapeHtml(g.weather.avgFrostDaysPerYear)} frost days per year</td><td>${escapeHtml(g.weather.periodStart)} to ${escapeHtml(g.weather.periodEnd)}</td></tr>
               </tbody>
             </table>
           </div>
@@ -777,8 +1084,8 @@
       `);
     }
 
-    if (config.sections.checklists) {
-      html += sectionWrap("checklists", "Preparedness checklists", `
+    if (secId === "checklists") {
+      return sectionWrap("checklists", "Preparedness checklists", `
         <div class="notice" style="margin-bottom:20px">
           <div class="notice-title">Household planning tips (British Red Cross 72-hour guide)</div>
           <ul style="margin:6px 0 0;padding-left:18px">${window.HEB.DATA.RED_CROSS_PLAN_TIPS.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>
@@ -794,10 +1101,9 @@
       `);
     }
 
-    // Section 12: Data Source URLs (Positioned right before Printable Extras!)
-    if (config.sections.dataSourcesList) {
+    if (secId === "dataSourcesList") {
       const srcList = g.activeSourceObjects || [];
-      html += sectionWrap("dataSourcesList", "Data sources and reference URLs", `
+      return sectionWrap("dataSourcesList", "Data sources and reference URLs", `
         <p class="block-desc">All information in this handbook was assembled locally from the following public UK data sources and official reference publications.</p>
         <div class="table-wrap">
           <table class="data-table">
@@ -807,7 +1113,7 @@
                 <tr>
                   <td><strong>${escapeHtml(ds.name)}</strong></td>
                   <td>${escapeHtml(ds.kind)}</td>
-                  <td style="word-break:break-all"><a href="${escapeHtml(ds.url)}" target="_blank" rel="noopener" style="color:var(--ink)">${escapeHtml(ds.url)}</a></td>
+                  <td style="word-break:break-all"><a href="${escapeHtml(ds.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink)">${escapeHtml(ds.url)}</a></td>
                 </tr>
               `).join("")}
             </tbody>
@@ -816,14 +1122,83 @@
       `);
     }
 
-    if (config.sections.extras) {
-      html += sectionWrap("extras", "Printable fridge sheet and wallet cards", `
+    if (secId === "extras") {
+      const sizeLabel = config.pdf && config.pdf.pageSize === "a5" ? "A5" : "A4";
+      return sectionWrap("extras", "Printable fridge sheet and wallet cards", `
         <div class="notice">
-          <div class="notice-title">Included in A4 PDF export</div>
+          <div class="notice-title">Included in ${sizeLabel} PDF export</div>
           Your downloaded PDF includes a 1-page Fridge Quick-Reference Sheet (pre-filled with your local numbers and FM frequencies plus blank write-in lines for utility shut-offs and meeting points) and 4 cut-out Wallet Emergency Cards.
         </div>
       `);
     }
+
+    return "";
+  }
+
+  function renderGuidePreview() {
+    const container = $("previewContainer");
+    if (!guideData) {
+      const hasLoc = (config.locationQuery || "").trim().length > 0;
+      container.innerHTML = `
+        <div class="empty-state">
+          <h2>No guide generated yet</h2>
+          <p>${hasLoc
+            ? `Your starting location is set to <strong>${escapeHtml(config.locationQuery)}</strong>. Build your handbook now to inspect local maps, emergency numbers, and routes.`
+            : "Enter a UK postcode or town in the Builder tab, then build your handbook to review maps, local services, and routes here."}</p>
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="previewBuildNowBtn">${hasLoc ? "Build emergency guide" : "Go to Builder"}</button>
+            ${hasLoc ? `<button type="button" class="btn-link" id="emptyGoBuilderBtn">Edit settings in Builder</button>` : ""}
+          </div>
+        </div>
+      `;
+      $("previewBuildNowBtn").addEventListener("click", () => {
+        if (hasLoc) generateGuide(true);
+        else switchView("builder");
+      });
+      const b = $("emptyGoBuilderBtn");
+      if (b) b.addEventListener("click", () => switchView("builder"));
+      return;
+    }
+
+    const g = guideData;
+    const enabled = getOrderedSections().filter((s) => config.sections[s.id]);
+    const createdStr = new Date(g.generatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+    let html = "";
+    if (guideDirty) {
+      html += `
+        <div class="notice notice-accent" style="margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div>
+            <div class="notice-title">Your settings have changed</div>
+            Rebuild the guide to refresh this preview and PDF with your latest location, destinations, or data sources.
+          </div>
+          <button type="button" class="btn btn-primary" id="previewRebuildBtn">Build emergency guide</button>
+        </div>
+      `;
+    }
+
+    html += `
+      <div class="preview-bar">
+        <div>
+          <div class="preview-loc">${escapeHtml(g.home.label)}</div>
+          <div class="preview-meta">
+            ${g.home.lat.toFixed(5)}°N, ${Math.abs(g.home.lon).toFixed(5)}°${g.home.lon < 0 ? "W" : "E"} · ${escapeHtml(g.home.council || g.home.country)} · Built ${escapeHtml(createdStr)}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <button type="button" class="btn-link" id="pvOpenStudioBtn">Customise cover</button>
+          <button type="button" class="btn btn-primary" id="pvQuickPdfBtn">${escapeHtml(getPdfButtonLabel())}</button>
+        </div>
+      </div>
+
+      <nav class="preview-jump" aria-label="Guide sections">
+        ${enabled.map((s) => `<a href="#sec-${escapeHtml(s.id)}">${escapeHtml(s.short)}</a>`).join("")}
+      </nav>
+    `;
+
+    enabled.forEach((sec) => {
+      html += renderSectionHtml(sec.id, g);
+    });
 
     container.innerHTML = html;
     const rb = $("previewRebuildBtn");
@@ -831,13 +1206,15 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
       generateGuide(true);
     });
+    const retryRoutesBtn = $("pvRetryRoutesBtn");
+    if (retryRoutesBtn) retryRoutesBtn.addEventListener("click", () => retrySingleSource("routes"));
     $("pvOpenStudioBtn").addEventListener("click", () => switchView("studio"));
     $("pvQuickPdfBtn").addEventListener("click", handlePdfExport);
   }
 
   function sectionWrap(id, title, bodyHtml) {
     return `
-      <section class="preview-section" id="sec-${id}">
+      <section class="preview-section" id="sec-${escapeHtml(id)}">
         <h2>${escapeHtml(title)}</h2>
         ${bodyHtml}
       </section>
@@ -868,21 +1245,22 @@
     const picker = $("builtinGraphicGrid");
 
     let pickerHtml = list.map((g) => `
-      <button type="button" class="graphic-option ${selectedId === g.id ? "selected" : ""}" data-select-graphic="${g.id}">
-        <span class="graphic-thumb"><img src="${window.HEB.GRAPHICS.getAssetDataUrl(g.id)}" alt="${escapeHtml(g.name)}"></span>
+      <button type="button" class="graphic-option ${selectedId === g.id ? "selected" : ""}" data-select-graphic="${escapeHtml(g.id)}">
+        <span class="graphic-thumb"><img src="${escapeHtml(window.HEB.GRAPHICS.getAssetDataUrl(g.id))}" alt="${escapeHtml(g.name)}"></span>
         <span>${escapeHtml(g.name)}</span>
       </button>
     `).join("");
 
-    if (cov.customImageDataUrl) {
+    const safeCustomUrl = window.HEB.STATE.isSafeImageDataUrl(cov.customImageDataUrl) ? cov.customImageDataUrl : "";
+    if (safeCustomUrl) {
       pickerHtml += `
         <button type="button" class="graphic-option ${selectedId === "custom" ? "selected" : ""}" data-select-graphic="custom">
-          <span class="graphic-thumb"><img src="${cov.customImageDataUrl}" alt="Custom upload"></span>
+          <span class="graphic-thumb"><img src="${escapeHtml(safeCustomUrl)}" alt="Custom upload"></span>
           <span>${escapeHtml(cov.customImageName || "Uploaded")}</span>
         </button>
       `;
     }
-    $("removeCustomGraphicBtn").classList.toggle("hidden", !cov.customImageDataUrl);
+    $("removeCustomGraphicBtn").classList.toggle("hidden", !safeCustomUrl);
     picker.innerHTML = pickerHtml;
 
     picker.querySelectorAll("button[data-select-graphic]").forEach((btn) => {
@@ -904,15 +1282,27 @@
     $("fullPageOpacitySlider").value = cov.fullPageOpacity || 18;
     $("fullPageOpacityValue").textContent = `${cov.fullPageOpacity || 18}%`;
 
+    // Print & page layout controls
+    document.querySelectorAll("button[data-page-size]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.pageSize === (config.pdf.pageSize || "a4"));
+    });
+    document.querySelectorAll("button[data-notes-pages]").forEach((btn) => {
+      btn.classList.toggle("active", parseInt(btn.dataset.notesPages, 10) === (config.pdf.blankNotesPages || 0));
+    });
+    $("duplexMarginsToggle").checked = !!config.pdf.duplexMargins;
+    $("monochromeToggle").checked = !!config.pdf.monochrome;
+
     $("includeDateToggle").checked = !!config.pdf.includeCreationDate;
+    $("includeReviewDateToggle").checked = !!config.pdf.includeReviewDate;
+    $("reviewDateRow").classList.toggle("hidden", !config.pdf.includeCreationDate);
+
     $("includePageNumToggle").checked = !!config.pdf.includePageNumbers;
     $("includeCoverPageNumToggle").checked = !!config.pdf.includeCoverPageNumber;
-
-    // Show cover page number toggle only when both Cover Page and Page Numbers are enabled (preserves value when hidden)
     $("coverPageNumRow").classList.toggle("hidden", !(cov.enabled && config.pdf.includePageNumbers));
 
     $("studioExportPdfBtn").disabled = !guideData;
     $("studioNoGuideNotice").classList.toggle("hidden", !!guideData);
+    updatePdfButtonLabels();
 
     renderLiveA4CoverPreview();
   }
@@ -934,17 +1324,22 @@
     const locLabel = guideData
       ? guideData.home.label
       : ((config.locationQuery || "").trim() || "RG30 2SY, Reading (Sample)");
-    const dateStr = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const reviewDate = new Date(now);
+    reviewDate.setFullYear(reviewDate.getFullYear() + 1);
+    const reviewStr = reviewDate.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+    const safeCustom = window.HEB.STATE.isSafeImageDataUrl(cov.customImageDataUrl) ? cov.customImageDataUrl : "";
     const imgUrl = cov.graphicMode !== "none"
       ? window.HEB.GRAPHICS.getGraphicDataUrl(
           cov.graphicMode,
           cov.graphicMode === "fullpage" ? cov.fullPageGraphicId : cov.logoGraphicId,
-          cov.customImageDataUrl
+          safeCustom
         )
       : "";
 
     const logoPx = Math.round((cov.logoSizeMm || 34) * 1.75);
-    // Fix: top-left, top-center, AND top-right all clear the logo height cleanly so title never overlaps!
     const isTopLogo = cov.graphicMode === "logo" && (
       cov.logoPosition === "top-left" ||
       cov.logoPosition === "top-center" ||
@@ -954,20 +1349,31 @@
 
     const showCoverPgNum = config.pdf.includePageNumbers && config.pdf.includeCoverPageNumber;
     const footerRightParts = [];
-    if (config.pdf.includeCreationDate) footerRightParts.push(`Created ${dateStr}`);
+    if (config.pdf.includeCreationDate) {
+      footerRightParts.push(`Created ${dateStr}`);
+      if (config.pdf.includeReviewDate) footerRightParts.push(`Review ${reviewStr}`);
+    }
     if (showCoverPgNum) footerRightParts.push("Page 1");
 
     const qjItems = [
-      { q: "Something just happened?", sec: "first10", pg: showCoverPgNum ? 3 : 2 },
-      { q: "Local help and numbers", sec: "localDirectory", pg: showCoverPgNum ? 6 : 5 },
-      { q: "Getting to loved ones", sec: "routes", pg: showCoverPgNum ? 12 : 11 }
+      { q: "Something just happened?", sec: "first10" },
+      { q: "Local help and numbers", sec: "localDirectory" },
+      { q: "Getting to loved ones", sec: "routes" }
     ].filter((c) => !!config.sections[c.sec]);
 
+    const isA5 = config.pdf.pageSize === "a5";
+    const isMono = !!config.pdf.monochrome;
+    const capBits = [
+      isA5 ? "A5 portrait (148 × 210 mm)" : "A4 portrait (210 × 297 mm)",
+      config.pdf.duplexMargins ? "Duplex margins" : null,
+      isMono ? "Monochrome" : null,
+      showCoverPgNum ? "Cover numbered Page 1" : "No page number on cover"
+    ].filter(Boolean);
+
     stage.innerHTML = `
-      <div class="a4-paper">
-        <div class="a4-binding-stripe"></div>
-        ${cov.graphicMode === "fullpage" && imgUrl ? `<img class="a4-fullbg" src="${imgUrl}" style="opacity:${(cov.fullPageOpacity || 18) / 100}" alt="">` : ""}
-        ${cov.graphicMode === "logo" && imgUrl ? `<div class="a4-logo-layer pos-${cov.logoPosition}" style="width:${logoPx}px;height:${logoPx}px"><img src="${imgUrl}" alt="Cover logo"></div>` : ""}
+      <div class="a4-paper ${isMono ? "is-mono" : ""}">
+        ${cov.graphicMode === "fullpage" && imgUrl ? `<img class="a4-fullbg" src="${escapeHtml(imgUrl)}" style="opacity:${(cov.fullPageOpacity || 18) / 100}" alt="">` : ""}
+        ${cov.graphicMode === "logo" && imgUrl ? `<div class="a4-logo-layer pos-${escapeHtml(cov.logoPosition)}" style="width:${logoPx}px;height:${logoPx}px"><img src="${escapeHtml(imgUrl)}" alt="Cover logo"></div>` : ""}
         <div class="a4-content">
           <div style="padding-top:${topPad}">
             <h2 class="a4-title">${escapeHtml(cov.title || "Household Emergency Book")}</h2>
@@ -977,7 +1383,7 @@
             </div>
             ${qjItems.length ? `
               <div class="a4-quickjump" style="grid-template-columns:repeat(${qjItems.length}, 1fr)">
-                ${qjItems.map((c) => `<div class="a4-qj-card"><div class="a4-qj-q">${escapeHtml(c.q)}</div><div class="a4-qj-p">p. ${c.pg}</div></div>`).join("")}
+                ${qjItems.map((c) => `<div class="a4-qj-card"><div class="a4-qj-q">${escapeHtml(c.q)}</div><div class="a4-qj-p">Auto page #</div></div>`).join("")}
               </div>
             ` : ""}
           </div>
@@ -987,7 +1393,7 @@
           </div>
         </div>
       </div>
-      <div class="a4-caption">A4 portrait preview (210 × 297 mm). ${showCoverPgNum ? "Cover page numbered as Page 1." : "No page number on cover."}</div>
+      <div class="a4-caption">${escapeHtml(capBits.join(" · "))}.</div>
     `;
   }
 
@@ -1003,7 +1409,8 @@
     } catch (err) {
       alert("PDF export failed: " + (err.message || err));
     } finally {
-      btns.forEach((b) => { b.disabled = false; b.textContent = b.dataset.prev || "Download A4 PDF"; });
+      const label = getPdfButtonLabel();
+      btns.forEach((b) => { b.disabled = false; b.textContent = label; });
     }
   }
 
@@ -1012,6 +1419,9 @@
   // =========================================================================
   function renderSettings() {
     applyTheme();
+    const verBadge = $("appVersionBadge");
+    if (verBadge) verBadge.textContent = `v${window.HEB.VERSION || "1.1.0"}`;
+
     const list = $("dataSourcesList");
     const allEnabled = window.HEB.DATA.DATA_SOURCES.every((d) => !!config.dataSources[d.id]);
     $("selectAllSourcesToggle").checked = allEnabled;
@@ -1025,7 +1435,7 @@
             <p class="toggle-row-desc">${escapeHtml(ds.desc)}</p>
           </div>
           <label class="switch" aria-label="Toggle ${escapeHtml(ds.name)}">
-            <input type="checkbox" data-source-toggle="${ds.id}" ${on ? "checked" : ""}>
+            <input type="checkbox" data-source-toggle="${escapeHtml(ds.id)}" ${on ? "checked" : ""}>
             <span class="switch-track"></span>
           </label>
         </div>
@@ -1077,14 +1487,22 @@
 
     $("sectionsAllBtn").addEventListener("click", () => {
       window.HEB.DATA.SECTIONS.forEach((s) => { config.sections[s.id] = true; });
-      persist(true, true);
+      persist(false);
       renderBuilder();
+      if (guideData) refreshMissingForEnabledSections();
     });
     $("sectionsCoreBtn").addEventListener("click", () => {
       const core = new Set(["first10", "firstAid", "localDirectory", "hazards", "procedures"]);
       window.HEB.DATA.SECTIONS.forEach((s) => { config.sections[s.id] = core.has(s.id); });
-      persist(true, true);
+      persist(false);
       renderBuilder();
+      if (guideData) refreshMissingForEnabledSections();
+    });
+    $("sectionsResetOrderBtn").addEventListener("click", () => {
+      config.sectionOrder = window.HEB.DATA.SECTIONS.map((s) => s.id);
+      persist(false);
+      renderBuilder();
+      if (guideData) renderGuidePreview();
     });
 
     $("addLovedOneBtn").addEventListener("click", () => {
@@ -1155,13 +1573,27 @@
     $("customGraphicUpload").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
+      if (file.size > 2 * 1024 * 1024) {
+        alert("Cover image is too large (maximum 2 MB). Please choose a smaller PNG, JPG, or SVG.");
+        e.target.value = "";
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
-        config.cover.customImageDataUrl = String(reader.result || "");
+        const result = String(reader.result || "");
+        if (!window.HEB.STATE.isSafeImageDataUrl(result)) {
+          alert("Unsupported image file. Please upload a valid PNG, JPG, or SVG image.");
+          e.target.value = "";
+          return;
+        }
+        config.cover.customImageDataUrl = result;
         config.cover.customImageName = file.name.slice(0, 18);
         if (config.cover.graphicMode === "fullpage") config.cover.fullPageGraphicId = "custom";
         else config.cover.logoGraphicId = "custom";
-        persist(false);
+        const ok = persist(false);
+        if (!ok) {
+          alert("Image loaded for this session, but browser storage is full so it may not persist after reload. Try a smaller image.");
+        }
         renderCoverStudio();
       };
       reader.readAsDataURL(file);
@@ -1178,8 +1610,44 @@
       renderCoverStudio();
     });
 
+    document.querySelectorAll("button[data-page-size]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        config.pdf.pageSize = btn.dataset.pageSize === "a5" ? "a5" : "a4";
+        persist(false);
+        renderCoverStudio();
+        updateSummaryPanel();
+        if (guideData) renderGuidePreview();
+      });
+    });
+
+    document.querySelectorAll("button[data-notes-pages]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        config.pdf.blankNotesPages = parseInt(btn.dataset.notesPages, 10) || 0;
+        persist(false);
+        renderCoverStudio();
+      });
+    });
+
+    $("duplexMarginsToggle").addEventListener("change", (e) => {
+      config.pdf.duplexMargins = e.target.checked;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
+    $("monochromeToggle").addEventListener("change", (e) => {
+      config.pdf.monochrome = e.target.checked;
+      persist(false);
+      renderLiveA4CoverPreview();
+    });
+
     $("includeDateToggle").addEventListener("change", (e) => {
       config.pdf.includeCreationDate = e.target.checked;
+      persist(false);
+      renderCoverStudio();
+    });
+
+    $("includeReviewDateToggle").addEventListener("change", (e) => {
+      config.pdf.includeReviewDate = e.target.checked;
       persist(false);
       renderLiveA4CoverPreview();
     });
