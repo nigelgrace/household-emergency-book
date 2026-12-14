@@ -323,12 +323,13 @@
         if (src.policeUk) {
           setLogItem("police", "Data.police.uk", "busy", "Looking up...");
           tasks.push(
-            S.fetchPoliceNeighbourhood(home.lat, home.lon)
+            S.fetchPoliceNeighbourhood(home.lat, home.lon, home)
               .then((res) => {
                 police = res;
                 if (res) {
                   activeSourceIds.push("policeUk");
-                  setLogItem("police", "Data.police.uk", "ok", res.forceName);
+                  const detailLabel = res.source === "Postcodes.io" ? `${res.forceName} (via Postcodes.io)` : res.forceName;
+                  setLogItem("police", "Data.police.uk", "ok", detailLabel);
                 } else {
                   setLogItem("police", "Data.police.uk", "warn", "Not found");
                 }
