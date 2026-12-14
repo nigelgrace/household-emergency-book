@@ -2,6 +2,22 @@
 
 All notable changes to **UK Household Emergency Book** are documented in this file.
 
+## [1.1.1] - 2026-12-14
+
+### Added
+- **Automatic GB Electricity DNO Code Lookup:**
+  - When a Great Britain home postcode is entered, the app queries the official **NESO Carbon Intensity API** (`api.carbonintensity.org.uk`, CORS-enabled, no key required) to resolve the household's 2-digit MPAN DNO code (`10`–`23`), with per-source Settings toggle, incremental refresh, Retry support, and clean Northern Ireland (`BT`) handling.
+- **Optional Rota Block Code Input:**
+  - Added an optional **Rota block code** field in the Builder's **Starting location** card with a direct link to `powercut105.com` so users can check and enter their block letter (`A`–`U`).
+- **Utility Codes in Preview & PDF:**
+  - Appended `Your code is: **XX**. *Double-check this using your electricity bill.*` (bold code, italic verification note) to the **Where to find it** column in **Key household utility codes** in both Preview and exported PDFs (extending PDF `drawTable()` to support inline bold and italic segments).
+  - Pre-filled the DNO code and Rota block code rows in the PDF's **Household meeting plan, utility shut-offs, and account codes** table with `(Verify using your electricity bill)`.
+
+### Changed
+- Added `(drag to reorder)` to the **Sections to include** heading on the Builder screen.
+- Added the NESO Carbon Intensity DNO endpoint to `scripts/verify-data-sources.ps1` and the `index.html` Content-Security-Policy `connect-src` allowlist.
+- Bumped app version to `v1.1.1`.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

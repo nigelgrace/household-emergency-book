@@ -1,8 +1,8 @@
 /* ==========================================================================
    UK Public Data Services (No Login, No API Keys)
-   Handles: Postcodes.io, Nominatim/Photon, Overpass (with auto-retry),
-   Data.police.uk, Open-Meteo, EA Flood Monitoring (with auto-retry),
-   OSRM Routing, & ONR Proximity
+   Handles: Postcodes.io, NESO Carbon Intensity (DNO), Nominatim/Photon,
+   Overpass (with auto-retry), Data.police.uk, Open-Meteo, EA Flood
+   Monitoring (with auto-retry), OSRM Routing, & ONR Proximity
    ========================================================================== */
 
 (function () {
@@ -731,12 +731,56 @@
     };
   }
 
+  // Look up GB Electricity DNO MPAN code (10-23) via official NESO Carbon Intensity API
+  async function fetchDnoByPostcode(postcode, enabled) {
+    if (!enabled || !postcode) return null;
+    const cleaned = String(postcode).trim().toUpperCase().replace(/\s+/g, "");
+    if (cleaned.length < 5) return null;
+    const outcode = cleaned.slice(0, -3);
+    if (outcode.startsWith("BT")) {
+      return {
+        isNorthernIreland: true,
+        code: null,
+        operator: "NIE Networks",
+        regionName: "Northern Ireland",
+        outcode
+      };
+    }
+
+    const res = await fetchWithTimeout(
+      `https://api.carbonintensity.org.uk/regional/postcode/${encodeURIComponent(outcode)}`,
+      { headers: { Accept: "application/json" } },
+      9000
+    );
+    if (!res.ok) {
+      throw new Error(`NESO DNO lookup failed (HTTP ${res.status})`);
+    }
+    const json = await res.json();
+    const entry = json && Array.isArray(json.data) && json.data[0];
+    const regionId = entry && Number(entry.regionid);
+    const map = window.HEB.DATA && window.HEB.DATA.NESO_REGION_TO_DNO;
+    const mapped = map && map[regionId];
+    if (!mapped) {
+      throw new Error("Could not map postcode to a GB DNO licence area");
+    }
+
+    return {
+      isNorthernIreland: false,
+      code: mapped.code,
+      operator: mapped.operator,
+      regionName: mapped.regionName,
+      nesoDnoRegion: entry.dnoregion || mapped.operator,
+      outcode
+    };
+  }
+
   window.HEB.SERVICES = {
     haversineKm,
     kmToMiles,
     bearingDeg,
     degToCompass,
     resolveUkLocation,
+    fetchDnoByPostcode,
     fetchOverpassLocalData,
     fetchPoliceNeighbourhood,
     fetchWeatherAndHistory,

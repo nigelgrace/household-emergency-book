@@ -6,7 +6,7 @@
 
 (function () {
   window.HEB = window.HEB || {};
-  window.HEB.VERSION = "1.1.0";
+  window.HEB.VERSION = "1.1.1";
 
   // 13 Toggleable Guide Sections (Data Source URLs sits immediately before Printable Extras)
   const SECTIONS = [
@@ -111,6 +111,13 @@
       kind: "Live API",
       url: "https://api.postcodes.io",
       desc: "Resolves UK postcodes to exact coordinates, local authority, NHS region, and UK nation."
+    },
+    {
+      id: "nesoDno",
+      name: "NESO Carbon Intensity API (DNO Lookup)",
+      kind: "Live API",
+      url: "https://api.carbonintensity.org.uk",
+      desc: "Maps Great Britain outward postcodes to their regional Electricity Distribution Network Operator (DNO) MPAN code (10–23)."
     },
     {
       id: "nominatim",
@@ -221,6 +228,24 @@
     { name: "Bradwell", operator: "NRS (Decommissioning)", lat: 51.7417, lon: 0.8969, type: "Decommissioning Site", depzKm: 1.5 },
     { name: "Harwell Campus", operator: "NRS", lat: 51.5747, lon: -1.3142, type: "Nuclear Research / Storage", depzKm: 1.0 }
   ];
+
+  // Official NESO Carbon Intensity Region ID (1-14) -> GB DNO MPAN Distributor ID (10-23)
+  const NESO_REGION_TO_DNO = {
+    1:  { code: "17", operator: "SSEN (North of Scotland)", regionName: "North Scotland" },
+    2:  { code: "18", operator: "SP Energy Networks (Central & Southern Scotland)", regionName: "South Scotland" },
+    3:  { code: "16", operator: "Electricity North West", regionName: "North West England" },
+    4:  { code: "15", operator: "Northern Powergrid (North East)", regionName: "North East England" },
+    5:  { code: "23", operator: "Northern Powergrid (Yorkshire)", regionName: "Yorkshire" },
+    6:  { code: "13", operator: "SP Energy Networks (Merseyside & North Wales)", regionName: "North Wales & Merseyside" },
+    7:  { code: "21", operator: "National Grid Electricity Distribution (South Wales)", regionName: "South Wales" },
+    8:  { code: "14", operator: "National Grid Electricity Distribution (West Midlands)", regionName: "West Midlands" },
+    9:  { code: "11", operator: "National Grid Electricity Distribution (East Midlands)", regionName: "East Midlands" },
+    10: { code: "10", operator: "UK Power Networks (Eastern England)", regionName: "East England" },
+    11: { code: "22", operator: "National Grid Electricity Distribution (South West)", regionName: "South West England" },
+    12: { code: "20", operator: "SSEN (Southern England)", regionName: "South England" },
+    13: { code: "12", operator: "UK Power Networks (London)", regionName: "London" },
+    14: { code: "19", operator: "UK Power Networks (South East England)", regionName: "South East England" }
+  };
 
   // UK Household Utility Identifiers (where to find them on bills or online)
   const UK_UTILITY_CODES = [
@@ -847,6 +872,7 @@
     SECTIONS,
     DATA_SOURCES,
     ONR_NUCLEAR_SITES,
+    NESO_REGION_TO_DNO,
     UK_UTILITY_CODES,
     UK_NATIONAL_NUMBERS,
     UK_FLOOD_PORTALS,

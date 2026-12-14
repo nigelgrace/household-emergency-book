@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://api.postcodes.io https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://data.police.uk https://archive-api.open-meteo.com https://environment.data.gov.uk https://routing.openstreetmap.de https://server.arcgisonline.com https://a.tile.openstreetmap.fr; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://api.postcodes.io https://api.carbonintensity.org.uk https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee https://data.police.uk https://archive-api.open-meteo.com https://environment.data.gov.uk https://routing.openstreetmap.de https://server.arcgisonline.com https://a.tile.openstreetmap.fr; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';">
   <title>UK Emergency Book</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13.5' fill='%23ffffff' stroke='%23111418' stroke-width='2.5'/%3E%3Cpolygon points='16,4.5 19.6,16 16,13.6 12.4,16' fill='%23c41e1a'/%3E%3Cpolygon points='16,27.5 19.6,16 16,18.4 12.4,16' fill='%23111418'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff' stroke='%23111418' stroke-width='1.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/styles.css">
@@ -66,12 +66,17 @@
               <input type="text" id="locationInput" class="input postcode-input" placeholder="e.g. RG30 2SY, WS13 8PE, EH1 1YZ" autocomplete="postal-code">
               <p class="field-hint" id="locationHint">Enter any UK postcode to look up local services, council details, and nearby hazards.</p>
             </div>
+            <div class="field" style="margin-top:14px">
+              <label class="field-label" for="rotaBlockInput">Rota block code <span style="font-weight:400;color:var(--ink-muted)">(optional)</span></label>
+              <input type="text" id="rotaBlockInput" class="input" maxlength="2" placeholder="e.g. C" style="max-width:120px;text-transform:uppercase" autocomplete="off">
+              <p class="field-hint">Used for planned rolling power cuts. Check your electricity bill or look it up by postcode at <a href="https://www.powercut105.com/en/" target="_blank" rel="noopener noreferrer">powercut105.com</a>, then enter your block letter here.</p>
+            </div>
           </div>
 
           <!-- Sections to Include -->
           <div class="block">
             <div class="block-head">
-              <h2 class="block-title">Sections to include</h2>
+              <h2 class="block-title">Sections to include (drag to reorder)</h2>
               <div style="display:flex;gap:14px;flex-wrap:wrap">
                 <button type="button" class="btn-link" id="sectionsAllBtn">Select all</button>
                 <button type="button" class="btn-link" id="sectionsCoreBtn">Core only</button>
@@ -116,7 +121,7 @@
             <li><span class="summary-key">Starting point</span><span class="summary-val" id="sumLocation">Not set</span></li>
             <li><span class="summary-key">Sections</span><span class="summary-val" id="sumSections">13 of 13</span></li>
             <li><span class="summary-key">Loved-one routes</span><span class="summary-val" id="sumRoutes">0 destinations</span></li>
-            <li><span class="summary-key">Data sources</span><span class="summary-val" id="sumSources">13 of 13 active</span></li>
+            <li><span class="summary-key">Data sources</span><span class="summary-val" id="sumSources">14 of 14 active</span></li>
           </ul>
 
           <div class="notice notice-accent hidden" id="builderError" style="margin-bottom:16px"></div>

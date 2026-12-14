@@ -1,4 +1,4 @@
-# UK Household Emergency Book (v1.1.0)
+# UK Household Emergency Book (v1.1.1)
 
 A **100% free, local, zero-server** browser application that turns any UK postcode (or UK city/town centre) into a print-ready, personalised **A4 or A5 PDF emergency handbook** for your household.
 
@@ -6,7 +6,7 @@ Designed to be shared freely with family, friends, and neighbours—just downloa
 
 ## Key Features
 
-- **UK Postcode or City/Town Starting Point:** Enter any UK postcode via `postcodes.io`, or switch to **City or Town** mode to start from the town/city centre.
+- **UK Postcode or City/Town Starting Point:** Enter any UK postcode via `postcodes.io` (which also automatically resolves your Great Britain Electricity DNO code `10`–`23` via the official NESO Carbon Intensity API, plus an optional Rota block code field with a direct `powercut105.com` link), or switch to **City or Town** mode to start from the town/city centre.
 - **13 Toggleable & Reorderable Information Sections:** Include and order only what your household needs (drag-to-reorder)—First 10 Minutes triage, NHS/Red Cross First Aid, Local Maps & Emergency Directory, 2/5/10-Mile Hazard & Flood Zones, UK Emergency Procedures, Water/Food/Sanitation (with technical filter & rain-tarp diagrams), Warmth & Emergency Radio, UK Chief Medical Officers Power Outage Radio Scripts, Walking & Optional Driving Routes to Loved Ones, 10-Year Local Weather Extremes, Preparedness Checklists, Data Sources & Reference URLs, and Printable Fridge Sheet & Wallet Cards.
 - **Smart Incremental Refresh & Per-Source Retry:** Toggling sections only fetches the public data sources needed for newly enabled sections without discarding already-loaded results. Failed or timed-out sources (Overpass, Police, Open-Meteo, Flood, or Routes) can be retried individually.
 - **Custom Loved-One Routes:** Add and reorder multiple UK postcodes or towns with free-text names (e.g. *"Mum & Dad"*, *"Grandma's House"*), generating motorway-free walking maps, adult/family pace estimates, multi-day stopover stages, and optional driving routes.
@@ -15,7 +15,7 @@ Designed to be shared freely with family, friends, and neighbours—just downloa
   - Toggle Cover Page ON/OFF (turning it off hides cover settings without forgetting them).
   - Choose a custom cover title & subtitle, and pick between **None**, **Logo** (with adjustable position & size), or **Full-Page Graphic** (with adjustable semi-transparency for crisp readability).
   - Choose from built-in print-ready artwork or upload your own PNG/JPG/SVG (max 2 MB).
-  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.0`) is printed in page footers and shown in Settings → About.
+  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.1`) is printed in page footers and shown in Settings → About.
 - **Settings & Privacy:** Light/Dark mode toggle, strict Content-Security-Policy, per-source toggles for every public UK data source (with **Select All**), automatic local saving (`localStorage`), and validated JSON config Export/Import.
 
 ## Running Locally
@@ -27,6 +27,7 @@ Designed to be shared freely with family, friends, and neighbours—just downloa
 ## Public UK Data Sources Used (No Login Required)
 
 - **Postcodes.io** — UK postcode resolution, coordinates, local authority, police force area, and NHS region
+- **NESO Carbon Intensity API** — Great Britain outward postcode lookup to official Electricity DNO MPAN Distributor ID (`10`–`23`)
 - **OpenStreetMap Nominatim / Photon** — UK city & town centre geocoding
 - **OpenStreetMap Overpass API** — Nearest hospitals, GPs, pharmacies, police/fire stations, water sources, and industrial sites
 - **Data.police.uk** — Local UK neighbourhood policing team (with Postcodes.io Police Force Area fallback)

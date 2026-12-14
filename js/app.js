@@ -57,6 +57,7 @@
     const src = config.dataSources;
     const ids = [];
     if (g.home) ids.push(g.home.source === "Postcodes.io" ? "postcodesIo" : "nominatim");
+    if ((config.sections.localDirectory || config.sections.extras) && g.dnoLookup && g.dnoLookup.code && src.nesoDno) ids.push("nesoDno");
     if (g.regional && src.ukUtilities) ids.push("ukUtilities");
     const needsOverpass = config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras;
     if (needsOverpass && g.overpass && src.overpass) ids.push("overpass");
@@ -146,6 +147,8 @@
     $("modeTownBtn").classList.toggle("active", config.locationMode === "town");
     const locInput = $("locationInput");
     locInput.value = config.locationQuery || "";
+    const rotaInput = $("rotaBlockInput");
+    if (rotaInput) rotaInput.value = config.rotaBlockCode || "";
     if (config.locationMode === "postcode") {
       locInput.placeholder = "e.g. RG30 2SY, WS13 8PE, EH1 1YZ";
       locInput.classList.add("postcode-input");
@@ -422,6 +425,7 @@
     const home = guideData.home;
 
     const needsOverpass = (config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras) && src.overpass && !guideData.overpass;
+    const needsDno = (config.sections.localDirectory || config.sections.extras) && home.postcode && !home.isTownCentre && src.nesoDno && !guideData.dnoLookup;
     const needsPolice = config.sections.localDirectory && src.policeUk && !guideData.police;
     const needsWeather = (config.sections.hazards || config.sections.weather) && src.openMeteo && !guideData.weather;
     const needsFlood = config.sections.hazards && src.eaFlood && !guideData.flood;
@@ -433,7 +437,7 @@
     const needsHazardMap = config.sections.hazards && (!guideData.maps || !guideData.maps.hazards);
 
     // Zero network work needed (e.g. toggling static sections or turning sections off)
-    if (!needsOverpass && !needsPolice && !needsWeather && !needsFlood && !needsNuclear && !missingLoved.length && !needsLocalMap && !needsHazardMap) {
+    if (!needsOverpass && !needsDno && !needsPolice && !needsWeather && !needsFlood && !needsNuclear && !missingLoved.length && !needsLocalMap && !needsHazardMap) {
       syncActiveSources(guideData);
       renderGuidePreview();
       renderCoverStudio();
@@ -458,6 +462,24 @@
               setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`);
             })
             .catch(() => setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true))
+        );
+      }
+
+      if (needsDno) {
+        setLogItem("dno", "NESO DNO lookup", "busy", "Looking up...");
+        tasks.push(
+          S.fetchDnoByPostcode(home.postcode, true)
+            .then((res) => {
+              guideData.dnoLookup = res;
+              if (res && res.code) {
+                setLogItem("dno", "NESO DNO lookup", "ok", `DNO ${res.code} (${res.regionName})`);
+              } else if (res && res.isNorthernIreland) {
+                setLogItem("dno", "NESO DNO lookup", "ok", "NIE Networks (NI)");
+              } else {
+                setLogItem("dno", "NESO DNO lookup", "warn", "Not found", true);
+              }
+            })
+            .catch(() => setLogItem("dno", "NESO DNO lookup", "warn", "Unavailable", true))
         );
       }
 
@@ -584,6 +606,21 @@
         } else {
           setLogItem("flood", "EA Flood Monitoring", "warn", "Floodline fallback", true);
         }
+      } else if (key === "dno") {
+        setLogItem("dno", "NESO DNO lookup", "busy", "Retrying...", false);
+        try {
+          const res = await S.fetchDnoByPostcode(home.postcode, true);
+          guideData.dnoLookup = res;
+          if (res && res.code) {
+            setLogItem("dno", "NESO DNO lookup", "ok", `DNO ${res.code} (${res.regionName})`, false);
+          } else if (res && res.isNorthernIreland) {
+            setLogItem("dno", "NESO DNO lookup", "ok", "NIE Networks (NI)", false);
+          } else {
+            setLogItem("dno", "NESO DNO lookup", "warn", "Not found", true);
+          }
+        } catch (_) {
+          setLogItem("dno", "NESO DNO lookup", "warn", "Unavailable", true);
+        }
       } else if (key === "police") {
         setLogItem("police", "Data.police.uk", "busy", "Retrying...", false);
         try {
@@ -668,12 +705,35 @@
       }
 
       const needsOverpass = config.sections.localDirectory || config.sections.hazards || config.sections.waterFood || config.sections.extras;
+      const needsDno = (config.sections.localDirectory || config.sections.extras) && !!home.postcode && !home.isTownCentre;
       const needsPolice = config.sections.localDirectory;
       const needsWeather = config.sections.hazards || config.sections.weather;
       const needsFlood = config.sections.hazards;
 
-      let overpass = null, police = null, weather = null, flood = null;
+      let overpass = null, dnoLookup = null, police = null, weather = null, flood = null;
       const tasks = [];
+
+      if (needsDno) {
+        if (src.nesoDno) {
+          setLogItem("dno", "NESO DNO lookup", "busy", "Looking up...");
+          tasks.push(
+            S.fetchDnoByPostcode(home.postcode, true)
+              .then((res) => {
+                dnoLookup = res;
+                if (res && res.code) {
+                  setLogItem("dno", "NESO DNO lookup", "ok", `DNO ${res.code} (${res.regionName})`);
+                } else if (res && res.isNorthernIreland) {
+                  setLogItem("dno", "NESO DNO lookup", "ok", "NIE Networks (NI)");
+                } else {
+                  setLogItem("dno", "NESO DNO lookup", "warn", "Not found", true);
+                }
+              })
+              .catch(() => setLogItem("dno", "NESO DNO lookup", "warn", "Unavailable", true))
+          );
+        } else {
+          setLogItem("dno", "NESO DNO lookup", "warn", "Disabled");
+        }
+      }
 
       if (needsOverpass) {
         if (src.overpass) {
@@ -788,6 +848,7 @@
         generatedAt: new Date().toISOString(),
         home,
         regional,
+        dnoLookup,
         overpass,
         police,
         weather,
@@ -892,7 +953,15 @@
           <table class="data-table">
             <thead><tr><th>Utility</th><th>Code / reference</th><th>Purpose</th><th>Where to find it</th></tr></thead>
             <tbody>
-              ${window.HEB.DATA.UK_UTILITY_CODES.map((u) => `<tr><td><strong>${escapeHtml(u.utility)}</strong></td><td><strong>${escapeHtml(u.code)}</strong></td><td>${escapeHtml(u.purpose)}</td><td>${escapeHtml(u.whereToFind)}</td></tr>`).join("")}
+              ${window.HEB.DATA.UK_UTILITY_CODES.map((u) => {
+                let extraHtml = "";
+                if (u.code.startsWith("DNO") && g.dnoLookup && g.dnoLookup.code) {
+                  extraHtml = ` Your code is: <strong>${escapeHtml(g.dnoLookup.code)}</strong>. <em>Double-check this using your electricity bill.</em>`;
+                } else if (u.code.startsWith("Rota block") && config.rotaBlockCode) {
+                  extraHtml = ` Your code is: <strong>${escapeHtml(config.rotaBlockCode)}</strong>. <em>Double-check this using your electricity bill.</em>`;
+                }
+                return `<tr><td><strong>${escapeHtml(u.utility)}</strong></td><td><strong>${escapeHtml(u.code)}</strong></td><td>${escapeHtml(u.purpose)}</td><td>${escapeHtml(u.whereToFind)}${extraHtml}</td></tr>`;
+              }).join("")}
             </tbody>
           </table>
         </div>
@@ -1484,6 +1553,16 @@
     $("locationInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") generateGuide();
     });
+    const rotaBlockEl = $("rotaBlockInput");
+    if (rotaBlockEl) {
+      rotaBlockEl.addEventListener("input", (e) => {
+        const clean = e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
+        if (e.target.value !== clean) e.target.value = clean;
+        config.rotaBlockCode = clean;
+        persist(false);
+        if (guideData) renderGuidePreview();
+      });
+    }
 
     $("sectionsAllBtn").addEventListener("click", () => {
       window.HEB.DATA.SECTIONS.forEach((s) => { config.sections[s.id] = true; });

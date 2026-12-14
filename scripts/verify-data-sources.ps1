@@ -5,6 +5,7 @@ $overpassBody = "data=" + [uri]::EscapeDataString('[out:json][timeout:8];node(51
 
 $checks = @(
   @{ Name = "Postcodes.io";               Url = "https://api.postcodes.io/postcodes/SW1A1AA" },
+  @{ Name = "NESO Carbon Intensity DNO";  Url = "https://api.carbonintensity.org.uk/regional/postcode/SW1A" },
   @{ Name = "OSM Nominatim";              Url = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=1&q=Reading,+United+Kingdom" },
   @{ Name = "Photon Komoot";              Url = "https://photon.komoot.io/api/?q=Reading+United+Kingdom&limit=1" },
   @{ Name = "Overpass (overpass-api.de)"; Url = "https://overpass-api.de/api/interpreter"; Method = "POST"; Body = $overpassBody },
@@ -28,7 +29,7 @@ Write-Host "Checking live online data sources on $(Get-Date -Format 'dd MMMM yyy
 $failed = 0
 foreach ($c in $checks) {
   try {
-    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/1.1.0 (local verification script)" }
+    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/1.1.1 (local verification script)" }
     if ($c.Method -eq "POST") {
       $res = Invoke-WebRequest -Uri $c.Url -Method Post -Body $c.Body -ContentType "application/x-www-form-urlencoded;charset=UTF-8" -Headers $headers -TimeoutSec 12 -UseBasicParsing
     } else {

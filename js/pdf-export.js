@@ -360,13 +360,58 @@
           y += 7 * SS;
         }
 
+        function wrapRichSegments(segments, maxWidth) {
+          const tokens = [];
+          segments.forEach((seg) => {
+            const clean = sanitizeText(seg.text || "");
+            const parts = clean.split(/(\s+)/);
+            const style = seg.bold && seg.italic ? "bolditalic" : (seg.bold ? "bold" : (seg.italic ? "italic" : "normal"));
+            parts.forEach((p) => {
+              if (p) tokens.push({ text: p, style, bold: !!seg.bold, isSpace: /^\s+$/.test(p) });
+            });
+          });
+
+          const lines = [];
+          let current = [];
+          let currentW = 0;
+
+          tokens.forEach((tok) => {
+            if (tok.isSpace && current.length === 0) return;
+            doc.setFont("helvetica", tok.style);
+            const w = doc.getTextWidth(tok.text);
+            if (current.length > 0 && !tok.isSpace && currentW + w > maxWidth) {
+              while (current.length && current[current.length - 1].isSpace) current.pop();
+              lines.push(current);
+              current = [tok];
+              currentW = w;
+            } else {
+              current.push(tok);
+              currentW += w;
+            }
+          });
+          if (current.length) {
+            while (current.length && current[current.length - 1].isSpace) current.pop();
+            if (current.length) lines.push(current);
+          }
+          return lines.length ? lines : [[]];
+        }
+
         ensureSpace(16 * SS);
         drawHeaderRow();
 
         doc.setFontSize(8.6 * SF);
         rows.forEach((row) => {
-          const cellLines = row.map((cell, i) => doc.splitTextToSize(sanitizeText(cell), Math.max(10, widths[i] - pad * 2)));
-          const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
+          const parsedCells = row.map((cell, i) => {
+            const cellMaxW = Math.max(10, widths[i] - pad * 2);
+            if (cell && typeof cell === "object" && Array.isArray(cell.segments)) {
+              const richLines = wrapRichSegments(cell.segments, cellMaxW);
+              return { isRich: true, richLines, lineCount: richLines.length };
+            }
+            doc.setFont("helvetica", i === 0 ? "bold" : "normal");
+            const lines = doc.splitTextToSize(sanitizeText(cell), cellMaxW);
+            return { isRich: false, lines, lineCount: lines.length };
+          });
+          const maxLines = Math.max(1, ...parsedCells.map((c) => c.lineCount));
           const rowH = maxLines * (4.0 * SS) + 3.2 * SS;
 
           if (y + rowH > PAGE_H - MB) {
@@ -376,10 +421,26 @@
 
           const left = ml();
           let cx = left;
-          cellLines.forEach((lines, i) => {
-            doc.setFont("helvetica", i === 0 ? "bold" : "normal");
-            doc.setTextColor(...(i === 0 ? C.ink : C.body));
-            doc.text(lines, cx + (i === 0 ? 0 : pad), y + 3.6 * SS);
+          doc.setFontSize(8.6 * SF);
+          parsedCells.forEach((cellObj, i) => {
+            const cellX = cx + (i === 0 ? 0 : pad);
+            if (cellObj.isRich) {
+              const lineStep = 4.0 * SS;
+              cellObj.richLines.forEach((tokLine, lineIdx) => {
+                let tx = cellX;
+                const ty = y + 3.6 * SS + lineIdx * lineStep;
+                tokLine.forEach((tok) => {
+                  doc.setFont("helvetica", tok.style);
+                  doc.setTextColor(...(tok.bold ? C.ink : C.body));
+                  doc.text(tok.text, tx, ty);
+                  tx += doc.getTextWidth(tok.text);
+                });
+              });
+            } else {
+              doc.setFont("helvetica", i === 0 ? "bold" : "normal");
+              doc.setTextColor(...(i === 0 ? C.ink : C.body));
+              doc.text(cellObj.lines, cellX, y + 3.6 * SS);
+            }
             cx += widths[i];
           });
 
@@ -675,10 +736,30 @@
           }
           drawTable(["Service", "Number / frequency", "Notes"], natRows, [44, 52, 74]);
 
+          const dnoCode = guideData.dnoLookup && guideData.dnoLookup.code ? guideData.dnoLookup.code : "";
+          const rotaCode = config.rotaBlockCode || "";
           drawSubheading("Key household utility codes (where to find them)");
           drawTable(
             ["Utility", "Code / reference", "Purpose & where to find it"],
-            window.HEB.DATA.UK_UTILITY_CODES.map((u) => [u.utility, u.code, `${u.purpose} Find it: ${u.whereToFind}`]),
+            window.HEB.DATA.UK_UTILITY_CODES.map((u) => {
+              const baseText = `${u.purpose} Find it: ${u.whereToFind}`;
+              let codeVal = "";
+              if (u.code.startsWith("DNO") && dnoCode) codeVal = dnoCode;
+              else if (u.code.startsWith("Rota block") && rotaCode) codeVal = rotaCode;
+              if (!codeVal) return [u.utility, u.code, baseText];
+              return [
+                u.utility,
+                u.code,
+                {
+                  segments: [
+                    { text: `${baseText} Your code is: `, bold: false },
+                    { text: codeVal, bold: true },
+                    { text: ". ", bold: false },
+                    { text: "Double-check this using your electricity bill.", italic: true }
+                  ]
+                }
+              ];
+            }),
             [18, 52, 100]
           );
 
@@ -944,6 +1025,8 @@
             [60, 110]
           );
 
+          const extrasDnoCode = guideData.dnoLookup && guideData.dnoLookup.code ? guideData.dnoLookup.code : "";
+          const extrasRotaCode = config.rotaBlockCode || "";
           drawSubheading("Household meeting plan, utility shut-offs, and account codes (write in by hand)");
           drawTable(
             ["Item", "Write in location, code, or contact"],
@@ -952,8 +1035,8 @@
               ["Fuse box / consumer unit location", ""],
               ["Gas shut-off valve location", ""],
               ["Power: Electricity Supply Number (MPAN)", ""],
-              ["Power: DNO code (first 2 digits of MPAN)", ""],
-              ["Power: Rota block code (planned rolling outages)", ""],
+              ["Power: DNO code (first 2 digits of MPAN)", extrasDnoCode ? `${extrasDnoCode} (Verify using your electricity bill)` : ""],
+              ["Power: Rota block code (planned rolling outages)", extrasRotaCode ? `${extrasRotaCode} (Verify using your electricity bill)` : ""],
               ["Gas: Meter Point Reference Number (MPRN)", ""],
               ["Near-home meeting point (2-5 min walk)", ""],
               ["Further-away meeting point (if evacuated)", ""],

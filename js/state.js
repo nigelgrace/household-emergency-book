@@ -39,6 +39,7 @@
       theme: "light",
       locationMode: "postcode", // "postcode" | "town"
       locationQuery: "",
+      rotaBlockCode: "",
       sections,
       sectionOrder,
       includeDrivingRoutes: false,
@@ -126,6 +127,7 @@
     merged.theme = merged.theme === "dark" ? "dark" : "light";
     merged.locationMode = merged.locationMode === "town" ? "town" : "postcode";
     merged.locationQuery = typeof merged.locationQuery === "string" ? merged.locationQuery.slice(0, 120) : "";
+    merged.rotaBlockCode = typeof merged.rotaBlockCode === "string" ? merged.rotaBlockCode.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) : "";
     merged.includeDrivingRoutes = !!merged.includeDrivingRoutes;
 
     // Sections booleans
