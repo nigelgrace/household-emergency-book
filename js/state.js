@@ -7,7 +7,7 @@
 
   const STORAGE_KEY = "uk_household_emergency_book_v1";
 
-  const ALLOWED_LOGO_POSITIONS = ["top-left", "top-center", "top-right", "center", "bottom-left", "bottom-right"];
+  const ALLOWED_LOGO_POSITIONS = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
   const ALLOWED_GRAPHIC_MODES = ["none", "logo", "fullpage"];
   const ALLOWED_PAGE_SIZES = ["a4", "a5"];
   const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
@@ -53,7 +53,7 @@
         graphicMode: "logo", // "none" | "logo" | "fullpage"
         logoGraphicId: "logo-civic-shield",
         fullPageGraphicId: "full-topo-contours",
-        logoPosition: "top-right", // top-left | top-center | top-right | center | bottom-left | bottom-right
+        logoPosition: "top-right", // top-left | top-center | top-right | bottom-left | bottom-center | bottom-right
         logoSizeMm: 34,
         fullPageOpacity: 18, // 5 - 45 (%)
         customImageDataUrl: "",
@@ -122,6 +122,9 @@
     }
     if (fullMap[merged.cover.fullPageGraphicId]) {
       merged.cover.fullPageGraphicId = fullMap[merged.cover.fullPageGraphicId];
+    }
+    if (merged.cover && merged.cover.logoPosition === "center") {
+      merged.cover.logoPosition = "bottom-center";
     }
 
     // 2. Strict type & security validation (S1, S2)

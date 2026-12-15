@@ -501,17 +501,16 @@
           if (pos === "top-left") { lx = left; ly = topLogoY; }
           else if (pos === "top-center") { lx = (PAGE_W - logoSize) / 2; ly = topLogoY; }
           else if (pos === "top-right") { lx = PAGE_W - right - logoSize; ly = topLogoY; }
-          else if (pos === "center") { lx = (PAGE_W - logoSize * 1.35) / 2; ly = isA5 ? 92 : 132; }
           else if (pos === "bottom-left") { lx = left; ly = PAGE_H - (isA5 ? 44 : 60) - logoSize; }
+          else if (pos === "bottom-center") { lx = (PAGE_W - logoSize) / 2; ly = PAGE_H - (isA5 ? 44 : 60) - logoSize; }
           else if (pos === "bottom-right") { lx = PAGE_W - right - logoSize; ly = PAGE_H - (isA5 ? 44 : 60) - logoSize; }
-          const drawSz = pos === "center" ? logoSize * 1.35 : logoSize;
           try {
-            doc.addImage(media.coverImg, "JPEG", lx, ly, drawSz, drawSz);
+            doc.addImage(media.coverImg, "JPEG", lx, ly, logoSize, logoSize);
           } catch (_) {}
         }
 
         const isTopLogo = config.cover.graphicMode === "logo" && (pos === "top-left" || pos === "top-center" || pos === "top-right");
-        let cy = isTopLogo ? Math.max(isA5 ? 42 : 58, topLogoY + logoSize + (isA5 ? 9 : 14)) : (isA5 ? 24 : 34);
+        let cy = isTopLogo ? Math.max(isA5 ? 30 : 42, topLogoY + logoSize + (isA5 ? 4.5 : 7)) : (isA5 ? 24 : 34);
 
         doc.setDrawColor(...C.crimson);
         doc.setLineWidth(1.0);

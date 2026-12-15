@@ -2,6 +2,22 @@
 
 All notable changes to **UK Household Emergency Book** are documented in this file.
 
+## [1.1.2] - 2026-12-15
+
+### Added
+- **Privacy & Data Modal:**
+  - Added a plain-English **Privacy and data** modal (`<dialog>`) explaining what stays strictly on-device (`localStorage`, names, rota codes, cover images, PDF), what is queried from public UK/mapping APIs, how to minimise sharing, and the difference between hosted online use and local `index.html` use.
+  - Accessible from the **Builder** consent note, **Settings → About**, and the page footer, with a shortcut to **Manage data sources in Settings**.
+- **Logo Size Reset Control:**
+  - Added a **Reset (34 mm)** button beside the **Logo size** slider on the **Cover & PDF** tab (automatically disabled when already at the 34 mm default).
+
+### Changed
+- **Bottom Centre Cover Logo Position:**
+  - Replaced the mid-page **Centre** logo position with **Bottom centre** (`bottom-center`) across the Cover & PDF UI, live cover preview, and A4/A5 PDF export for consistency with **Top centre**, with automatic migration for any previously saved `"center"` configs.
+- **Tighter Top-Logo Spacing:**
+  - Halved the vertical gap between top-positioned cover logos and the cover title in both the live preview and exported A4/A5 PDFs.
+- Bumped app version to `v1.1.2`.
+
 ## [1.1.1] - 2026-12-14
 
 ### Added

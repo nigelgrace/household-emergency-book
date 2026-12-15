@@ -1363,8 +1363,11 @@
       btn.classList.toggle("active", btn.dataset.logoPos === cov.logoPosition);
     });
 
-    $("logoSizeSlider").value = cov.logoSizeMm || 34;
-    $("logoSizeValue").textContent = `${cov.logoSizeMm || 34} mm`;
+    const logoSizeMm = cov.logoSizeMm || 34;
+    $("logoSizeSlider").value = logoSizeMm;
+    $("logoSizeValue").textContent = `${logoSizeMm} mm`;
+    const resetLogoSizeBtn = $("resetLogoSizeBtn");
+    if (resetLogoSizeBtn) resetLogoSizeBtn.disabled = logoSizeMm === 34;
 
     $("fullPageOpacitySlider").value = cov.fullPageOpacity || 18;
     $("fullPageOpacityValue").textContent = `${cov.fullPageOpacity || 18}%`;
@@ -1432,7 +1435,7 @@
       cov.logoPosition === "top-center" ||
       cov.logoPosition === "top-right"
     );
-    const topPad = isTopLogo ? `${logoPx + 24}px` : "22px";
+    const topPad = isTopLogo ? `${logoPx + 9}px` : "22px";
 
     const showCoverPgNum = config.pdf.includePageNumbers && config.pdf.includeCoverPageNumber;
     const footerRightParts = [];
@@ -1667,9 +1670,23 @@
     $("logoSizeSlider").addEventListener("input", (e) => {
       config.cover.logoSizeMm = parseInt(e.target.value, 10) || 34;
       $("logoSizeValue").textContent = `${config.cover.logoSizeMm} mm`;
+      const resetBtn = $("resetLogoSizeBtn");
+      if (resetBtn) resetBtn.disabled = config.cover.logoSizeMm === 34;
       persist(false);
       renderLiveA4CoverPreview();
     });
+
+    const resetLogoSizeBtn = $("resetLogoSizeBtn");
+    if (resetLogoSizeBtn) {
+      resetLogoSizeBtn.addEventListener("click", () => {
+        config.cover.logoSizeMm = 34;
+        $("logoSizeSlider").value = 34;
+        $("logoSizeValue").textContent = "34 mm";
+        resetLogoSizeBtn.disabled = true;
+        persist(false);
+        renderLiveA4CoverPreview();
+      });
+    }
 
     $("fullPageOpacitySlider").addEventListener("input", (e) => {
       config.cover.fullPageOpacity = parseInt(e.target.value, 10) || 18;
@@ -1814,6 +1831,46 @@
       renderCoverStudio();
       renderSettings();
     });
+
+    // Privacy & data modal
+    const privacyModal = $("privacyModal");
+    if (privacyModal) {
+      const openPrivacyModal = () => {
+        if (typeof privacyModal.showModal === "function") {
+          if (!privacyModal.open) privacyModal.showModal();
+        } else {
+          privacyModal.setAttribute("open", "");
+        }
+        const body = privacyModal.querySelector(".modal-body");
+        if (body) body.scrollTop = 0;
+      };
+      const closePrivacyModal = () => {
+        if (typeof privacyModal.close === "function") {
+          if (privacyModal.open) privacyModal.close();
+        } else {
+          privacyModal.removeAttribute("open");
+        }
+      };
+
+      document.querySelectorAll("[data-open-privacy]").forEach((btn) => {
+        btn.addEventListener("click", openPrivacyModal);
+      });
+      [$("closePrivacyModalBtn"), $("closePrivacyModalFooterBtn")].filter(Boolean).forEach((btn) => {
+        btn.addEventListener("click", closePrivacyModal);
+      });
+      privacyModal.addEventListener("click", (e) => {
+        if (e.target === privacyModal) closePrivacyModal();
+      });
+      const manageBtn = $("privacyManageSourcesBtn");
+      if (manageBtn) {
+        manageBtn.addEventListener("click", () => {
+          closePrivacyModal();
+          switchView("settings");
+          const sourcesList = $("dataSourcesList");
+          if (sourcesList) sourcesList.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {

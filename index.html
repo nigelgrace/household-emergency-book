@@ -142,6 +142,7 @@
 
           <p class="summary-note">
             Runs locally in your browser—no accounts, servers, or tracking. Only postcodes and coordinates are sent directly to the public UK APIs enabled in Settings (names, rota codes, and cover images never leave your device). Use <strong>City or town</strong> mode if you prefer not to enter a postcode.
+            <button type="button" class="btn-link summary-privacy-link" data-open-privacy>Read full privacy summary</button>
           </p>
         </aside>
       </div>
@@ -236,12 +237,18 @@
                     <button type="button" class="pos-btn" data-logo-pos="top-center">Top centre</button>
                     <button type="button" class="pos-btn active" data-logo-pos="top-right">Top right</button>
                     <button type="button" class="pos-btn" data-logo-pos="bottom-left">Bottom left</button>
-                    <button type="button" class="pos-btn" data-logo-pos="center">Centre</button>
+                    <button type="button" class="pos-btn" data-logo-pos="bottom-center">Bottom centre</button>
                     <button type="button" class="pos-btn" data-logo-pos="bottom-right">Bottom right</button>
                   </div>
                 </div>
                 <div class="field" style="margin-top:16px">
-                  <label class="field-label" for="logoSizeSlider"><span>Logo size</span><span class="tabular" id="logoSizeValue">34 mm</span></label>
+                  <div class="field-label">
+                    <label for="logoSizeSlider">Logo size</label>
+                    <span style="display:inline-flex;align-items:center;gap:12px">
+                      <button type="button" class="btn-link" id="resetLogoSizeBtn" style="padding:0" disabled>Reset (34 mm)</button>
+                      <span class="tabular" id="logoSizeValue">34 mm</span>
+                    </span>
+                  </div>
                   <input type="range" id="logoSizeSlider" class="range-input" min="18" max="60" step="2" value="34">
                 </div>
               </div>
@@ -381,11 +388,12 @@
         <div class="block">
           <div class="block-head">
             <h2 class="block-title">About</h2>
-            <span class="version-pill tabular" id="appVersionBadge">v1.1.0</span>
+            <span class="version-pill tabular" id="appVersionBadge">v1.1.2</span>
           </div>
           <p class="block-desc">
             UK Emergency Book is a free, open-source local tool for creating printable household emergency handbooks. View the source code or download updates on GitHub:
             <a href="https://github.com/nigelgrace/household-emergency-book" target="_blank" rel="noopener noreferrer" style="color:var(--ink);font-weight:600;text-underline-offset:3px">github.com/nigelgrace/household-emergency-book</a>
+            · <button type="button" class="btn-link" data-open-privacy>Privacy &amp; data</button>
           </p>
         </div>
 
@@ -434,10 +442,66 @@
 
   <footer class="app-footer">
     <div class="footer-inner">
-      <span>UK Emergency Book. Free local utility.</span>
+      <div class="footer-meta">
+        <span>UK Emergency Book. Free local utility.</span>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="btn-link footer-link" data-open-privacy>Privacy &amp; data</button>
+      </div>
       <span class="tabular">Emergency: 999 or 112 · NHS: 111 · Power cut: 105</span>
     </div>
   </footer>
+
+  <dialog class="modal" id="privacyModal" aria-labelledby="privacyModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 class="modal-title" id="privacyModalTitle">Privacy and data</h2>
+        <button type="button" class="btn modal-close-btn" id="closePrivacyModalBtn" aria-label="Close privacy and data notice">Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">
+          <strong>UK Emergency Book</strong> is a free, open-source tool designed to run locally in your web browser. There are no user accounts, no backend server, no analytics, and no advertising or tracking cookies.
+        </p>
+
+        <h3>1. What stays on your device</h3>
+        <p>Everything personal stays strictly in your browser and is never sent to us or any third party:</p>
+        <ul>
+          <li><strong>Names and labels</strong> you give to loved ones or rally points</li>
+          <li>Your optional <strong>Rota block code</strong></li>
+          <li>Your <strong>cover title, subtitle, and any uploaded cover image</strong></li>
+          <li>Your <strong>generated PDF handbook</strong> (built entirely in your browser)</li>
+        </ul>
+        <p>Your settings and saved locations are stored locally in your browser’s <code>localStorage</code> so you do not have to re-enter them next time. You can export them as a JSON file or erase them completely at any time using <strong>Clear all saved data</strong> in <strong>Settings</strong>.</p>
+
+        <h3>2. What is sent to external public services</h3>
+        <p>When you click <strong>Build emergency guide</strong>, your browser connects directly to the public UK and mapping services that are enabled in <strong>Settings</strong> to look up local facts and draw your maps. Only <strong>postcodes, town/city names, and map coordinates</strong> are sent—never your name, loved-one labels, or cover artwork:</p>
+        <ul>
+          <li><strong>Location &amp; electricity lookup:</strong> Postcodes.io, NESO Carbon Intensity API (outward postcode only), OpenStreetMap Nominatim / Photon</li>
+          <li><strong>Local services, hazards &amp; weather:</strong> OpenStreetMap Overpass API, Data.police.uk, Environment Agency Flood Monitoring, Open-Meteo</li>
+          <li><strong>Maps &amp; routes:</strong> OSRM Routing, Esri World Street/Topo map tiles, OpenStreetMap Humanitarian map tiles</li>
+        </ul>
+        <p>Those independent services receive your request (including your IP address, as with any normal web request) and process it under their own privacy policies. This app’s built-in <strong>Content Security Policy (CSP)</strong> prevents your browser from connecting to any other external domains.</p>
+
+        <h3>3. How to share even less</h3>
+        <ul>
+          <li>Switch to <strong>City or town</strong> mode on the Builder tab if you prefer not to enter a postcode.</li>
+          <li>Turn off any individual public data sources you do not want queried in <strong>Settings → Public UK data sources</strong> (turning off map tiles falls back to an offline grid).</li>
+        </ul>
+
+        <h3>4. Running online vs locally</h3>
+        <ul>
+          <li><strong>Online (hosted web version):</strong> If you are using this app via a hosted website (such as GitHub Pages or a web domain), the hosting provider may automatically log standard technical connection details (such as your IP address, browser type, and request timestamp) to serve the static files and protect the service. The app itself still runs entirely in your browser and never sends your handbook data back to the host.</li>
+          <li><strong>Locally (downloaded files):</strong> If you download the project from GitHub and open <code>index.html</code> directly from your computer, no web host is involved at all—only the public data sources you choose to query in Settings.</li>
+        </ul>
+
+        <h3>5. Printed handbooks and shared devices</h3>
+        <p>Your finished PDF contains locations and contact details you choose to include—store printed copies where household members can find them, and avoid leaving saved data on shared or public computers (use <strong>Clear all saved data</strong> in Settings when finished).</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-link" id="privacyManageSourcesBtn">Manage data sources in Settings</button>
+        <button type="button" class="btn btn-primary" id="closePrivacyModalFooterBtn">Done</button>
+      </div>
+    </div>
+  </dialog>
 
   <script src="vendor/jspdf.umd.min.js" defer></script>
   <script src="js/generated-assets.js" defer></script>
