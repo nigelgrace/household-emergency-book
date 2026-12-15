@@ -347,6 +347,27 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.consent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  margin-bottom: 2px;
+  user-select: none;
+}
+
+.consent-check input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .summary-actions {
   display: flex;
   flex-direction: column;

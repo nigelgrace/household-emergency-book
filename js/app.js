@@ -125,9 +125,19 @@
     });
   }
 
-  function setBuildButtonsBusy(busy) {
+  function syncConsentUI() {
+    const cb = $("privacyConsentCheckbox");
+    const allowed = !!config.privacyAcknowledged;
+    if (cb) cb.checked = allowed;
     [$("generateGuideBtn"), $("generateGuideBottomBtn")].filter(Boolean).forEach((btn) => {
-      btn.disabled = busy;
+      btn.disabled = isGenerating || !allowed;
+    });
+  }
+
+  function setBuildButtonsBusy(busy) {
+    const allowed = !!config.privacyAcknowledged;
+    [$("generateGuideBtn"), $("generateGuideBottomBtn")].filter(Boolean).forEach((btn) => {
+      btn.disabled = busy || !allowed;
       btn.textContent = busy ? "Building guide..." : "Build emergency guide";
     });
   }
@@ -149,6 +159,7 @@
     locInput.value = config.locationQuery || "";
     const rotaInput = $("rotaBlockInput");
     if (rotaInput) rotaInput.value = config.rotaBlockCode || "";
+    syncConsentUI();
     if (config.locationMode === "postcode") {
       locInput.placeholder = "e.g. RG30 2SY, WS13 8PE, EH1 1YZ";
       locInput.classList.add("postcode-input");
@@ -671,6 +682,13 @@
     const query = ($("locationInput").value || config.locationQuery || "").trim();
     const errBox = $("builderError");
     errBox.classList.add("hidden");
+
+    if (!config.privacyAcknowledged) {
+      errBox.textContent = "Please tick the privacy acknowledgement box above 'Build emergency guide' before building.";
+      errBox.classList.remove("hidden");
+      switchView("builder");
+      return;
+    }
 
     if (!query) {
       errBox.textContent = "Please enter a UK postcode or city/town first.";
@@ -1595,6 +1613,17 @@
       persist(true);
     });
 
+    const privacyCb = $("privacyConsentCheckbox");
+    if (privacyCb) {
+      privacyCb.addEventListener("change", (e) => {
+        config.privacyAcknowledged = !!e.target.checked;
+        persist(false);
+        if (config.privacyAcknowledged) {
+          $("builderError").classList.add("hidden");
+        }
+        syncConsentUI();
+      });
+    }
     $("generateGuideBtn").addEventListener("click", () => generateGuide(false));
     $("generateGuideBottomBtn").addEventListener("click", () => {
       window.scrollTo({ top: 0, behavior: "smooth" });

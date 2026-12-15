@@ -109,7 +109,7 @@
           <div class="block" style="padding-top:8px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
               <p class="field-hint" style="margin:0">Ready to assemble your local maps, contacts, and guidance?</p>
-              <button type="button" class="btn btn-primary" id="generateGuideBottomBtn">Build emergency guide</button>
+              <button type="button" class="btn btn-primary" id="generateGuideBottomBtn" disabled>Build emergency guide</button>
             </div>
           </div>
         </div>
@@ -127,7 +127,11 @@
           <div class="notice notice-accent hidden" id="builderError" style="margin-bottom:16px"></div>
 
           <div class="summary-actions">
-            <button type="button" class="btn btn-primary btn-block" id="generateGuideBtn">Build emergency guide</button>
+            <label class="consent-check" for="privacyConsentCheckbox">
+              <input type="checkbox" id="privacyConsentCheckbox">
+              <span>I understand that postcodes and coordinates are queried against the public UK data sources enabled in Settings.</span>
+            </label>
+            <button type="button" class="btn btn-primary btn-block" id="generateGuideBtn" disabled>Build emergency guide</button>
             <div class="summary-secondary-links">
               <button type="button" class="btn-link" id="openPreviewFromSummaryBtn" disabled>Open preview</button>
               <button type="button" class="btn-link" id="exportFromSummaryBtn" disabled>Download A4 PDF</button>
@@ -137,7 +141,7 @@
           <ul class="fetch-log hidden" id="fetchLogList"></ul>
 
           <p class="summary-note">
-            No accounts, tracking, or servers. Only coordinates and postcodes are sent to the public UK services enabled in Settings.
+            Runs locally in your browser—no accounts, servers, or tracking. Only postcodes and coordinates are sent directly to the public UK APIs enabled in Settings (names, rota codes, and cover images never leave your device). Use <strong>City or town</strong> mode if you prefer not to enter a postcode.
           </p>
         </aside>
       </div>
