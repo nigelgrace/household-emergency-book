@@ -1,4 +1,4 @@
-# UK Household Emergency Book (v1.1.2)
+# UK Household Emergency Book (v1.1.3)
 
 A **100% free, local, zero-server** browser application that turns any UK postcode (or UK city/town centre) into a print-ready, personalised **A4 or A5 PDF emergency handbook** for your household.
 
@@ -11,11 +11,11 @@ Designed to be shared freely with family, friends, and neighbours—just downloa
 - **Smart Incremental Refresh & Per-Source Retry:** Toggling sections only fetches the public data sources needed for newly enabled sections without discarding already-loaded results. Failed or timed-out sources (Overpass, Police, Open-Meteo, Flood, or Routes) can be retried individually.
 - **Custom Loved-One Routes:** Add and reorder multiple UK postcodes or towns with free-text names (e.g. *"Mum & Dad"*, *"Grandma's House"*), generating motorway-free walking maps, adult/family pace estimates, multi-day stopover stages, and optional driving routes.
 - **A4 & A5 PDF Book & Cover Studio:**
-  - Choose **A4 portrait** (210 × 297 mm) or **A5 portrait** (148 × 210 mm), **double-sided (duplex) mirrored margins**, **ink-saver monochrome mode**, and **0–2 blank household notes pages**.
+  - Choose **A4 portrait** (210 × 297 mm) or **A5 portrait** (148 × 210 mm), **Miles (mi)** or **Kilometres (km)** distance units, **double-sided (duplex) mirrored margins**, **ink-saver monochrome mode**, and **0–2 household notes pages** in **Lined**, **Grid**, or **Blank** styles.
   - Toggle Cover Page ON/OFF (turning it off hides cover settings without forgetting them).
   - Choose a custom cover title & subtitle, and pick between **None**, **Logo** (with adjustable position & size), or **Full-Page Graphic** (with adjustable semi-transparency for crisp readability).
   - Choose from built-in print-ready artwork or upload your own PNG/JPG/SVG (max 2 MB).
-  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.2`) is printed in page footers and shown in Settings → About.
+  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.3`) is printed in page footers and shown in Settings → About.
 - **Settings & Privacy:** Light/Dark mode toggle, strict Content-Security-Policy, dedicated **Privacy & data** modal (accessible from the Builder sidebar, Settings → About, and footer), per-source toggles for every public UK data source (with **Select All**), automatic local saving (`localStorage`), and validated JSON config Export/Import.
 
 ## Running Locally

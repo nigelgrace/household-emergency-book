@@ -10,6 +10,8 @@
   const ALLOWED_LOGO_POSITIONS = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
   const ALLOWED_GRAPHIC_MODES = ["none", "logo", "fullpage"];
   const ALLOWED_PAGE_SIZES = ["a4", "a5"];
+  const ALLOWED_NOTES_STYLES = ["lined", "grid", "blank"];
+  const ALLOWED_DISTANCE_UNITS = ["mi", "km"];
   const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
 
   function isSafeImageDataUrl(url) {
@@ -61,9 +63,11 @@
       },
       pdf: {
         pageSize: "a4", // "a4" | "a5"
+        distanceUnit: "mi", // "mi" | "km"
         duplexMargins: false,
         monochrome: false,
         blankNotesPages: 0, // 0 | 1 | 2
+        blankNotesStyle: "lined", // "lined" | "grid" | "blank"
         includeCreationDate: true,
         includeReviewDate: true,
         includePageNumbers: true,
@@ -194,9 +198,11 @@
 
     // PDF options validation
     merged.pdf.pageSize = ALLOWED_PAGE_SIZES.includes(merged.pdf.pageSize) ? merged.pdf.pageSize : "a4";
+    merged.pdf.distanceUnit = ALLOWED_DISTANCE_UNITS.includes(merged.pdf.distanceUnit) ? merged.pdf.distanceUnit : "mi";
     merged.pdf.duplexMargins = !!merged.pdf.duplexMargins;
     merged.pdf.monochrome = !!merged.pdf.monochrome;
     merged.pdf.blankNotesPages = Math.round(clampNumber(merged.pdf.blankNotesPages, 0, 2, 0));
+    merged.pdf.blankNotesStyle = ALLOWED_NOTES_STYLES.includes(merged.pdf.blankNotesStyle) ? merged.pdf.blankNotesStyle : "lined";
     merged.pdf.includeCreationDate = !!merged.pdf.includeCreationDate;
     merged.pdf.includeReviewDate = !!merged.pdf.includeReviewDate;
     merged.pdf.includePageNumbers = !!merged.pdf.includePageNumbers;

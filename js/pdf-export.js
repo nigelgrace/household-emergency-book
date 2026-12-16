@@ -53,9 +53,34 @@
     const { jsPDF } = window.jspdf;
     const pdfCfg = config.pdf || {};
     const isA5 = pdfCfg.pageSize === "a5";
+    const isKm = pdfCfg.distanceUnit === "km";
     const isDuplex = !!pdfCfg.duplexMargins;
     const isMono = !!pdfCfg.monochrome;
-    const appVersion = window.HEB.VERSION || "1.1.0";
+    const appVersion = window.HEB.VERSION || "1.1.3";
+
+    function fmtDist(distMi, distKm) {
+      if (isKm) {
+        const val = Number.isFinite(Number(distKm)) && distKm !== "" ? Number(distKm) : Number(distMi) * 1.60934;
+        return Number.isFinite(val) ? `${val.toFixed(1)} km` : "-";
+      }
+      const val = Number.isFinite(Number(distMi)) && distMi !== "" ? Number(distMi) : Number(distKm) * 0.621371;
+      return Number.isFinite(val) ? `${val.toFixed(1)} mi` : "-";
+    }
+
+    function fmtDistLong(distMi, distKm) {
+      if (isKm) {
+        const val = Number.isFinite(Number(distKm)) && distKm !== "" ? Number(distKm) : Number(distMi) * 1.60934;
+        return Number.isFinite(val) ? `${val.toFixed(1)} km` : "-";
+      }
+      const val = Number.isFinite(Number(distMi)) && distMi !== "" ? Number(distMi) : Number(distKm) * 0.621371;
+      return Number.isFinite(val) ? `${val.toFixed(1)} miles` : "-";
+    }
+
+    function fmtWind(mph) {
+      const n = Number(mph);
+      if (!Number.isFinite(n)) return "-";
+      return isKm ? `${Math.round(n * 1.60934)} km/h` : `${n} mph`;
+    }
 
     const PAGE_W = isA5 ? 148 : 210;
     const PAGE_H = isA5 ? 210 : 297;
@@ -166,12 +191,9 @@
         curHeader = { title };
         sectionPages[secId] = doc.getNumberOfPages();
 
-        doc.setDrawColor(...C.crimson);
-        doc.setLineWidth(0.9);
-        doc.line(left, y, left + (isA5 ? 14 : 18), y);
-        y += 6.5 * SS;
+        y += 2 * SS;
 
-        doc.setFont("times", "bold");
+        doc.setFont("helvetica", "bold");
         doc.setFontSize(18 * SF);
         doc.setTextColor(...C.ink);
         const titleLines = doc.splitTextToSize(sanitizeText(title), CW);
@@ -198,7 +220,7 @@
         const left = ml();
         const right = mr();
         y += 2.5 * SS;
-        doc.setFont("times", "bold");
+        doc.setFont("helvetica", "bold");
         doc.setFontSize(11.5 * SF);
         doc.setTextColor(...C.ink);
         doc.text(sanitizeText(text), left, y);
@@ -222,7 +244,7 @@
 
       // B3: Wire up isAlert 3rd parameter for urgent warnings (active flood alerts, CO, extreme cold)
       function drawEditorialNote(title, bullets, isAlert) {
-        const innerW = CW - 8;
+        const innerW = CW - 4;
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9.2 * SF);
         let h = 6 * SS;
@@ -235,21 +257,7 @@
         ensureSpace(h + 4 * SS);
         const left = ml();
 
-        if (isAlert) {
-          doc.setDrawColor(...C.crimson);
-          doc.setLineWidth(isMono ? 1.1 : 0.95);
-          doc.line(left, y - 1, left, y + h - 2);
-          if (isMono) {
-            doc.setLineWidth(0.35);
-            doc.line(left + 1.6, y - 1, left + 1.6, y + h - 2);
-          }
-        } else {
-          doc.setDrawColor(...C.ink);
-          doc.setLineWidth(0.7);
-          doc.line(left, y - 1, left, y + h - 2);
-        }
-
-        const textX = left + (isAlert && isMono ? 6 : 5);
+        const textX = left;
         let cy = y + 2.5 * SS;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(9.8 * SF);
@@ -510,14 +518,9 @@
         }
 
         const isTopLogo = config.cover.graphicMode === "logo" && (pos === "top-left" || pos === "top-center" || pos === "top-right");
-        let cy = isTopLogo ? Math.max(isA5 ? 30 : 42, topLogoY + logoSize + (isA5 ? 4.5 : 7)) : (isA5 ? 24 : 34);
+        let cy = isTopLogo ? Math.max(isA5 ? 34 : 48, topLogoY + logoSize + (isA5 ? 9 : 13)) : (isA5 ? 28 : 40);
 
-        doc.setDrawColor(...C.crimson);
-        doc.setLineWidth(1.0);
-        doc.line(left, cy, left + (isA5 ? 18 : 26), cy);
-        cy += isA5 ? 8 : 11;
-
-        doc.setFont("times", "bold");
+        doc.setFont("helvetica", "bold");
         doc.setFontSize(isA5 ? 22 : 30);
         doc.setTextColor(...C.ink);
         const titleLines = doc.splitTextToSize(sanitizeText(config.cover.title || "Household Emergency Book"), CW - 4);
@@ -640,7 +643,7 @@
       // ================================================================
       const tocLeft = ml();
       const tocRight = mr();
-      doc.setFont("times", "bold");
+      doc.setFont("helvetica", "bold");
       doc.setFontSize(20 * SF);
       doc.setTextColor(...C.ink);
       doc.text("Contents", tocLeft, y);
@@ -774,11 +777,11 @@
           const osm = guideData.overpass;
           if (osm) {
             const serviceRows = [];
-            (osm.hospitals || []).forEach((h) => serviceRows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${h.distMi.toFixed(1)} mi ${h.compass}`, h.phone || h.address || "-"]));
-            (osm.gps || []).slice(0, 4).forEach((g) => serviceRows.push(["GP / Clinic", g.name, `${g.distMi.toFixed(1)} mi ${g.compass}`, g.phone || g.address || "-"]));
-            (osm.pharmacies || []).slice(0, 4).forEach((p) => serviceRows.push(["Pharmacy", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.openingHours || p.phone || p.address || "-"]));
-            (osm.policeStations || []).slice(0, 2).forEach((p) => serviceRows.push(["Police station", p.name, `${p.distMi.toFixed(1)} mi ${p.compass}`, p.address || "101 / 999"]));
-            (osm.fireStations || []).slice(0, 2).forEach((f) => serviceRows.push(["Fire station", f.name, `${f.distMi.toFixed(1)} mi ${f.compass}`, f.address || "999"]));
+            (osm.hospitals || []).forEach((h) => serviceRows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${fmtDist(h.distMi, h.distKm)} ${h.compass}`, h.phone || h.address || "-"]));
+            (osm.gps || []).slice(0, 4).forEach((g) => serviceRows.push(["GP / Clinic", g.name, `${fmtDist(g.distMi, g.distKm)} ${g.compass}`, g.phone || g.address || "-"]));
+            (osm.pharmacies || []).slice(0, 4).forEach((p) => serviceRows.push(["Pharmacy", p.name, `${fmtDist(p.distMi, p.distKm)} ${p.compass}`, p.openingHours || p.phone || p.address || "-"]));
+            (osm.policeStations || []).slice(0, 2).forEach((p) => serviceRows.push(["Police station", p.name, `${fmtDist(p.distMi, p.distKm)} ${p.compass}`, p.address || "101 / 999"]));
+            (osm.fireStations || []).slice(0, 2).forEach((f) => serviceRows.push(["Fire station", f.name, `${fmtDist(f.distMi, f.distKm)} ${f.compass}`, f.address || "999"]));
 
             if (serviceRows.length) {
               drawSubheading("Nearest mapped services (OpenStreetMap)");
@@ -786,11 +789,12 @@
             }
           }
         } else if (id === "hazards") {
+          const ringLabel = isKm ? "2, 5, and 10 km" : "2, 5, and 10 mile";
           startSection("Hazards, flood risk, and shelter", 125, isFirstChapter);
-          drawChapterOpener("hazards", "Hazards, flood risk, and shelter zones", "Concentric 2, 5, and 10 mile range rings, ONR nuclear and industrial sites, prevailing wind, and flood gauges.");
+          drawChapterOpener("hazards", "Hazards, flood risk, and shelter zones", `Concentric ${ringLabel} range rings, ONR nuclear and industrial sites, prevailing wind, and flood gauges.`);
 
           if (media.hazardMap) {
-            drawImageFrame(media.hazardMap, "PNG", "Wider area hazard map with 2, 5, and 10 mile range rings around home.", 88);
+            drawImageFrame(media.hazardMap, "PNG", `Wider area hazard map with ${ringLabel} range rings around home.`, 88);
           }
 
           if (guideData.weather) {
@@ -808,7 +812,7 @@
             drawSubheading("Nearest ONR licensed UK nuclear sites");
             drawTable(
               ["Site", "Type", "Distance", "Wind assessment"],
-              guideData.nuclearSites.map((n) => [n.name, n.type, `${n.distMi.toFixed(1)} mi ${n.compass}`, n.downwindNote]),
+              guideData.nuclearSites.map((n) => [n.name, n.type, `${fmtDist(n.distMi, n.distKm)} ${n.compass}`, n.downwindNote]),
               [42, 44, 28, 56]
             );
           }
@@ -817,7 +821,7 @@
             drawSubheading("Nearby industrial, power, and storage facilities");
             drawTable(
               ["Facility", "Category", "Distance and bearing"],
-              guideData.overpass.hazards.map((h) => [h.name, h.kind, `${h.distMi.toFixed(1)} mi ${h.compass}`]),
+              guideData.overpass.hazards.map((h) => [h.name, h.kind, `${fmtDist(h.distMi, h.distKm)} ${h.compass}`]),
               [72, 62, 36]
             );
           }
@@ -838,7 +842,7 @@
             if (guideData.flood.stations && guideData.flood.stations.length) {
               drawTable(
                 ["Monitoring station", "River / waterbody", "Distance"],
-                guideData.flood.stations.map((s) => [s.label, s.riverName || s.town || "-", s.distMi ? `${s.distMi} mi` : "-"]),
+                guideData.flood.stations.map((s) => [s.label, s.riverName || s.town || "-", (s.distMi || s.distKm) ? fmtDist(s.distMi, s.distKm) : "-"]),
                 [72, 66, 32]
               );
             }
@@ -855,7 +859,7 @@
             drawSubheading("Nearest mapped potential water sources");
             drawTable(
               ["Location / name", "Type", "Distance and bearing"],
-              guideData.overpass.waterSources.map((w) => [w.name, w.kind, `${w.distMi.toFixed(1)} mi ${w.compass}`]),
+              guideData.overpass.waterSources.map((w) => [w.name, w.kind, `${fmtDist(w.distMi, w.distKm)} ${w.compass}`]),
               [72, 60, 38]
             );
           }
@@ -925,27 +929,34 @@
               if (entry.walking) {
                 const w = entry.walking;
                 drawTable(
-                  ["Walking distance", "Adult pace (~3 mph)", "Family pace (~2 mph)", "Route basis"],
-                  [[`${w.distMi} mi (${w.distKm} km)`, w.adultWalkTime, w.familyWalkTime, w.isFallback ? "Straight-line est." : "OSM Foot (no motorways)"]],
+                  ["Walking distance", isKm ? "Adult pace (~5 km/h)" : "Adult pace (~3 mph)", isKm ? "Family pace (~3 km/h)" : "Family pace (~2 mph)", "Route basis"],
+                  [[fmtDist(w.distMi, w.distKm), w.adultWalkTime, w.familyWalkTime, w.isFallback ? "Straight-line est." : "OSM Foot (no motorways)"]],
                   [38, 42, 42, 48]
                 );
                 const wMap = media.routeMaps[idx] && media.routeMaps[idx].walkingMap;
                 if (wMap) {
-                  drawImageFrame(wMap, "PNG", `Walking route from home to ${entry.dest.customName} (${w.distMi} miles).`, 74);
+                  drawImageFrame(wMap, "PNG", `Walking route from home to ${entry.dest.customName} (${fmtDistLong(w.distMi, w.distKm)}).`, 74);
                 }
                 if (w.stopovers && w.stopovers.length) {
                   drawSubheading("Multi-day walking stages");
                   drawTable(
                     ["Stage", "Cumulative distance", "Suggested stopover area"],
-                    w.stopovers.map((s) => [s.day, s.cumMiles, s.note]),
+                    w.stopovers.map((s) => {
+                      const stopDist = isKm ? (s.cumKm || `${(parseFloat(s.cumMiles) * 1.60934).toFixed(1)} km`) : s.cumMiles;
+                      return [s.day, stopDist, s.note];
+                    }),
                     [24, 36, 110]
                   );
                 }
                 if (w.milestones && w.milestones.length) {
                   drawSubheading("Key walking waypoints");
                   drawTable(
-                    ["Mile", "Direction / road / path", "Leg"],
-                    w.milestones.map((m) => [m.atMile, m.instruction, `${m.legMi} mi`]),
+                    [isKm ? "Km" : "Mile", "Direction / road / path", "Leg"],
+                    w.milestones.map((m) => [
+                      isKm ? (m.atKm || (parseFloat(m.atMile) * 1.60934).toFixed(1)) : m.atMile,
+                      m.instruction,
+                      fmtDist(m.legMi, m.legKm)
+                    ]),
                     [18, 128, 24]
                   );
                 }
@@ -956,12 +967,12 @@
                 drawSubheading(`Driving route to ${entry.dest.customName}`);
                 drawTable(
                   ["Driving distance", "Typical drive time", "Route basis"],
-                  [[`${d.distMi} mi (${d.distKm} km)`, d.driveTime, d.isFallback ? "Straight-line est." : "OSM Road Network"]],
+                  [[fmtDist(d.distMi, d.distKm), d.driveTime, d.isFallback ? "Straight-line est." : "OSM Road Network"]],
                   [50, 52, 68]
                 );
                 const dMap = media.routeMaps[idx] && media.routeMaps[idx].drivingMap;
                 if (dMap) {
-                  drawImageFrame(dMap, "PNG", `Driving route from home to ${entry.dest.customName} (${d.distMi} miles).`, 66);
+                  drawImageFrame(dMap, "PNG", `Driving route from home to ${entry.dest.customName} (${fmtDistLong(d.distMi, d.distKm)}).`, 66);
                 }
               }
             });
@@ -978,7 +989,7 @@
                 ["Highest daily temperature", `${w.maxTempC} C`, w.maxTempDate],
                 ["Lowest daily temperature", `${w.minTempC} C`, w.minTempDate],
                 ["Wettest single day", `${w.maxRainMm} mm`, w.maxRainDate],
-                ["Strongest daily wind speed", `${w.maxWindMph} mph`, w.maxWindDate],
+                ["Strongest daily wind speed", fmtWind(w.maxWindMph), w.maxWindDate],
                 ["Average annual rainfall", `${w.avgAnnualRainMm} mm / yr`, `${w.periodStart} to ${w.periodEnd}`],
                 ["Average frost days / year", `${w.avgFrostDaysPerYear} days / yr`, `Days >= 30 C in 10 yrs: ${w.hotDays30CIn10Yrs}`]
               ],
@@ -1017,7 +1028,7 @@
               ["NHS urgent advice / Police non-emergency", "NHS: 111   |   Police: 101"],
               ["Power cut / Gas leak", `Power: 105   |   Gas: ${guideData.regional ? guideData.regional.gas : "0800 111 999"}`],
               ["Floodline", guideData.regional ? `${guideData.regional.floodAuthority}: ${guideData.regional.floodPhone}` : "0345 988 1188"],
-              ["Nearest mapped hospital", nearestHosp ? `${nearestHosp.name} (${nearestHosp.distMi.toFixed(1)} mi ${nearestHosp.compass})` : "Check Local Directory"],
+              ["Nearest mapped hospital", nearestHosp ? `${nearestHosp.name} (${fmtDist(nearestHosp.distMi, nearestHosp.distKm)} ${nearestHosp.compass})` : "Check Local Directory"],
               ["BBC Local Radio (FM)", guideData.regional ? guideData.regional.bbcLocal : "Regional BBC Local Radio (92-105 FM)"],
               ["National Emergency Radio (FM)", guideData.regional ? guideData.regional.bbcNational : window.HEB.DATA.BBC_NATIONAL_EMERGENCY_RADIO]
             ],
@@ -1094,9 +1105,10 @@
       });
 
       // ================================================================
-      // 4. OPTIONAL BLANK HOUSEHOLD NOTES PAGES
+      // 4. OPTIONAL HOUSEHOLD NOTES PAGES (Lined, Grid, or Blank)
       // ================================================================
       const notesPages = Math.max(0, Math.min(2, pdfCfg.blankNotesPages || 0));
+      const notesStyle = ["lined", "grid", "blank"].includes(pdfCfg.blankNotesStyle) ? pdfCfg.blankNotesStyle : "lined";
       for (let np = 0; np < notesPages; np++) {
         newPage("Household notes");
         if (np === 0) {
@@ -1106,18 +1118,40 @@
         }
         const left = ml();
         const right = mr();
-        const lineGap = isA5 ? 7.0 : 8.5;
-        doc.setDrawColor(...C.rule);
-        doc.setLineWidth(0.22);
-        let ly = y + 4;
-        while (ly < PAGE_H - MB - 2) {
-          doc.line(left, ly, PAGE_W - right, ly);
-          ly += lineGap;
+        const areaRight = PAGE_W - right;
+        const areaTop = y + 4;
+        const areaBottom = PAGE_H - MB - 2;
+        if (notesStyle === "lined") {
+          const lineGap = isA5 ? 7.0 : 8.5;
+          doc.setDrawColor(...C.rule);
+          doc.setLineWidth(0.22);
+          let ly = areaTop;
+          while (ly < areaBottom) {
+            doc.line(left, ly, areaRight, ly);
+            ly += lineGap;
+          }
+        } else if (notesStyle === "grid") {
+          const step = 5.0;
+          const cols = Math.floor((areaRight - left) / step);
+          const rows = Math.floor((areaBottom - areaTop) / step);
+          const gridW = cols * step;
+          const gridH = rows * step;
+          const gx0 = left + ((areaRight - left) - gridW) / 2;
+          doc.setDrawColor(...C.rule);
+          doc.setLineWidth(0.18);
+          for (let r = 0; r <= rows; r++) {
+            const ly = areaTop + r * step;
+            doc.line(gx0, ly, gx0 + gridW, ly);
+          }
+          for (let c = 0; c <= cols; c++) {
+            const lx = gx0 + c * step;
+            doc.line(lx, areaTop, lx, areaTop + gridH);
+          }
         }
       }
 
       // ================================================================
-      // 5. FOOTERS (App Version v1.1.0 + Optional Creation/Review Dates + Page Numbers)
+      // 5. FOOTERS (App Version + Optional Creation/Review Dates + Page Numbers)
       // ================================================================
       const totalPages = doc.getNumberOfPages();
       const numberedTotal = countCoverAsPage1 ? totalPages : (config.cover.enabled ? totalPages - 1 : totalPages);

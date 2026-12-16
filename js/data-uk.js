@@ -6,7 +6,7 @@
 
 (function () {
   window.HEB = window.HEB || {};
-  window.HEB.VERSION = "1.1.2";
+  window.HEB.VERSION = "1.1.3";
 
   // 13 Toggleable Guide Sections (Data Source URLs sits immediately before Printable Extras)
   const SECTIONS = [

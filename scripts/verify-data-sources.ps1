@@ -29,7 +29,7 @@ Write-Host "Checking live online data sources on $(Get-Date -Format 'dd MMMM yyy
 $failed = 0
 foreach ($c in $checks) {
   try {
-    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/1.1.1 (local verification script)" }
+    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/1.1.3 (local verification script)" }
     if ($c.Method -eq "POST") {
       $res = Invoke-WebRequest -Uri $c.Url -Method Post -Body $c.Body -ContentType "application/x-www-form-urlencoded;charset=UTF-8" -Headers $headers -TimeoutSec 12 -UseBasicParsing
     } else {

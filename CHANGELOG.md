@@ -2,6 +2,23 @@
 
 All notable changes to **UK Household Emergency Book** are documented in this file.
 
+## [1.1.3] - 2026-12-16
+
+### Added
+- **Distance Units Option (Miles / Kilometres):**
+  - Added a **Distance units** selector (**Miles (mi)** / **Kilometres (km)**) on the **Cover & PDF** tab, persisted in `localStorage` and validated on JSON config import.
+  - Updates local service distances, hazard ring maps (`2 / 5 / 10 mi` or `2 / 5 / 10 km`), map scale bars, nuclear/industrial/water/flood station distances, walking & driving routes (including pace labels, stopover stages, and waypoints), wind speeds (`mph` / `km/h`), and the Fridge Quick-Reference Sheet across both Preview and exported A4/A5 PDFs.
+- **Household Notes Page Style Option:**
+  - When **1 page** or **2 pages** of household notes are enabled on the **Cover & PDF** tab, users can now choose between **Lined**, **Grid** (5 mm squared), and **Blank** page styles, persisted in `localStorage` and validated on JSON config import.
+
+### Changed
+- **Sans-Serif PDF Titles:**
+  - Switched all exported A4/A5 PDF titles (cover title, Table of Contents heading, chapter openers, and section subheadings) from serif (`Times`) to sans-serif (`Helvetica` bold) to match the live cover preview.
+- **Cleaner PDF Section & Callout Layout:**
+  - Removed the short red horizontal accent bar above the cover title and every chapter/section title.
+  - Removed the vertical black and red/monochrome left side bars from callout and alert blocks (including *How to use this handbook* and *IMPORTANT: Keeping warm without heating*), aligning their text flush-left while preserving bold crimson `IMPORTANT:` alert headings.
+- Bumped app version to `v1.1.3`.
+
 ## [1.1.2] - 2026-12-15
 
 ### Added

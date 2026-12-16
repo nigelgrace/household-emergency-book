@@ -399,6 +399,68 @@
     renderFetchLog();
   }
 
+  function getDistUnit() {
+    return config.pdf && config.pdf.distanceUnit === "km" ? "km" : "mi";
+  }
+
+  function fmtDist(distMi, distKm) {
+    const isKm = getDistUnit() === "km";
+    if (isKm) {
+      const val = Number.isFinite(Number(distKm)) && distKm !== "" ? Number(distKm) : Number(distMi) * 1.60934;
+      return Number.isFinite(val) ? `${val.toFixed(1)} km` : "-";
+    }
+    const val = Number.isFinite(Number(distMi)) && distMi !== "" ? Number(distMi) : Number(distKm) * 0.621371;
+    return Number.isFinite(val) ? `${val.toFixed(1)} mi` : "-";
+  }
+
+  function fmtDistLong(distMi, distKm) {
+    const isKm = getDistUnit() === "km";
+    if (isKm) {
+      const val = Number.isFinite(Number(distKm)) && distKm !== "" ? Number(distKm) : Number(distMi) * 1.60934;
+      return Number.isFinite(val) ? `${val.toFixed(1)} km` : "-";
+    }
+    const val = Number.isFinite(Number(distMi)) && distMi !== "" ? Number(distMi) : Number(distKm) * 0.621371;
+    return Number.isFinite(val) ? `${val.toFixed(1)} miles` : "-";
+  }
+
+  function fmtWind(mph) {
+    const n = Number(mph);
+    if (!Number.isFinite(n)) return "-";
+    return getDistUnit() === "km" ? `${Math.round(n * 1.60934)} km/h` : `${n} mph`;
+  }
+
+  async function rerenderMapsForUnit() {
+    if (!guideData || isGenerating) return;
+    const unit = getDistUnit();
+    const src = config.dataSources;
+    const home = guideData.home;
+    guideData.maps = guideData.maps || {};
+    if (config.sections.localDirectory && guideData.maps.local) {
+      guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, guideData.overpass, src.mapTiles, unit);
+    }
+    if (config.sections.hazards && guideData.maps.hazards) {
+      guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(
+        home,
+        guideData.overpass && guideData.overpass.hazards,
+        guideData.nuclearSites,
+        guideData.weather,
+        src.mapTiles,
+        unit
+      );
+    }
+    if (Array.isArray(guideData.routes) && guideData.routes.length) {
+      for (const rt of guideData.routes) {
+        if (rt.walking && rt.walkingMap) {
+          rt.walkingMap = await window.HEB.MAPS.renderRouteMap(home, rt.dest, rt.walking, src.mapTiles, unit);
+        }
+        if (rt.driving && rt.drivingMap) {
+          rt.drivingMap = await window.HEB.MAPS.renderRouteMap(home, rt.dest, rt.driving, src.mapTiles, unit);
+        }
+      }
+    }
+    renderGuidePreview();
+  }
+
   async function buildRoutesForDestinations(home, validLoved, src) {
     const S = window.HEB.SERVICES;
     const routes = [];
@@ -408,12 +470,12 @@
         const dest = await S.resolveUkLocation(lv.query, null, src);
         dest.customName = (lv.name || "").trim() || dest.town || lv.query;
         const walking = await S.fetchRoute(home, dest, "walking", src.osrmRouting);
-        const walkingMap = await window.HEB.MAPS.renderRouteMap(home, dest, walking, src.mapTiles);
+        const walkingMap = await window.HEB.MAPS.renderRouteMap(home, dest, walking, src.mapTiles, getDistUnit());
 
         let driving = null, drivingMap = null;
         if (config.includeDrivingRoutes) {
           driving = await S.fetchRoute(home, dest, "driving", src.osrmRouting);
-          drivingMap = await window.HEB.MAPS.renderRouteMap(home, dest, driving, src.mapTiles);
+          drivingMap = await window.HEB.MAPS.renderRouteMap(home, dest, driving, src.mapTiles, getDistUnit());
         }
         routes.push({ lovedId: lv.id, query: lv.query, dest, walking, walkingMap, driving, drivingMap });
       } catch (err) {
@@ -557,7 +619,7 @@
       guideData.maps = guideData.maps || {};
       if (needsLocalMap || (config.sections.localDirectory && osmUpdated)) {
         setLogItem("maps", "Map rendering", "busy", "Drawing...");
-        guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, guideData.overpass, src.mapTiles);
+        guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, guideData.overpass, src.mapTiles, getDistUnit());
         setLogItem("maps", "Map rendering", "ok", "Ready");
       }
       if (needsHazardMap || (config.sections.hazards && (osmUpdated || weatherUpdated))) {
@@ -567,7 +629,8 @@
           guideData.overpass && guideData.overpass.hazards,
           guideData.nuclearSites,
           guideData.weather,
-          src.mapTiles
+          src.mapTiles,
+          getDistUnit()
         );
         setLogItem("maps", "Map rendering", "ok", "Ready");
       }
@@ -598,10 +661,10 @@
           const count = countOverpassRecords(res);
           setLogItem("osm", "OpenStreetMap Overpass", "ok", `${count} local ${count === 1 ? "record" : "records"}`, false);
           if (config.sections.localDirectory) {
-            guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, res, src.mapTiles);
+            guideData.maps.local = await window.HEB.MAPS.renderLocalMap(home, res, src.mapTiles, getDistUnit());
           }
           if (config.sections.hazards) {
-            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, res.hazards, guideData.nuclearSites, guideData.weather, src.mapTiles);
+            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, res.hazards, guideData.nuclearSites, guideData.weather, src.mapTiles, getDistUnit());
           }
         } catch (_) {
           setLogItem("osm", "OpenStreetMap Overpass", "warn", "Timed out", true);
@@ -652,7 +715,7 @@
             guideData.nuclearSites = S.computeNearbyNuclearSites(home.lat, home.lon, res.prevailingWindFrom);
           }
           if (config.sections.hazards) {
-            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, guideData.overpass && guideData.overpass.hazards, guideData.nuclearSites, res, src.mapTiles);
+            guideData.maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, guideData.overpass && guideData.overpass.hazards, guideData.nuclearSites, res, src.mapTiles, getDistUnit());
           }
         } catch (_) {
           setLogItem("weather", "Open-Meteo archive", "warn", "Unavailable", true);
@@ -854,10 +917,10 @@
       if (config.sections.localDirectory || config.sections.hazards) {
         setLogItem("maps", "Map rendering", "busy", "Drawing...");
         if (config.sections.localDirectory) {
-          maps.local = await window.HEB.MAPS.renderLocalMap(home, overpass, src.mapTiles);
+          maps.local = await window.HEB.MAPS.renderLocalMap(home, overpass, src.mapTiles, getDistUnit());
         }
         if (config.sections.hazards) {
-          maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, overpass && overpass.hazards, nuclearSites, weather, src.mapTiles);
+          maps.hazards = await window.HEB.MAPS.renderHazardRingMap(home, overpass && overpass.hazards, nuclearSites, weather, src.mapTiles, getDistUnit());
         }
         setLogItem("maps", "Map rendering", "ok", "Ready");
       }
@@ -934,11 +997,11 @@
       const osm = g.overpass;
       const rows = [];
       if (osm) {
-        (osm.hospitals || []).forEach((h) => rows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${h.distMi.toFixed(1)} mi ${h.compass}`, h.phone || h.address || "-"]));
-        (osm.gps || []).slice(0, 4).forEach((x) => rows.push(["GP / Clinic", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.phone || x.address || "-"]));
-        (osm.pharmacies || []).slice(0, 4).forEach((x) => rows.push(["Pharmacy", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.openingHours || x.phone || x.address || "-"]));
-        (osm.policeStations || []).slice(0, 2).forEach((x) => rows.push(["Police station", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.address || "101 / 999"]));
-        (osm.fireStations || []).slice(0, 2).forEach((x) => rows.push(["Fire station", x.name, `${x.distMi.toFixed(1)} mi ${x.compass}`, x.address || "999"]));
+        (osm.hospitals || []).forEach((h) => rows.push(["Hospital" + (h.emergency ? " (A&E)" : ""), h.name, `${fmtDist(h.distMi, h.distKm)} ${h.compass}`, h.phone || h.address || "-"]));
+        (osm.gps || []).slice(0, 4).forEach((x) => rows.push(["GP / Clinic", x.name, `${fmtDist(x.distMi, x.distKm)} ${x.compass}`, x.phone || x.address || "-"]));
+        (osm.pharmacies || []).slice(0, 4).forEach((x) => rows.push(["Pharmacy", x.name, `${fmtDist(x.distMi, x.distKm)} ${x.compass}`, x.openingHours || x.phone || x.address || "-"]));
+        (osm.policeStations || []).slice(0, 2).forEach((x) => rows.push(["Police station", x.name, `${fmtDist(x.distMi, x.distKm)} ${x.compass}`, x.address || "101 / 999"]));
+        (osm.fireStations || []).slice(0, 2).forEach((x) => rows.push(["Fire station", x.name, `${fmtDist(x.distMi, x.distKm)} ${x.compass}`, x.address || "999"]));
       }
 
       return sectionWrap("localDirectory", "Local area, maps, and emergency directory", `
@@ -996,12 +1059,13 @@
     }
 
     if (secId === "hazards") {
+      const ringText = getDistUnit() === "km" ? "2, 5, and 10 km" : "2, 5, and 10 mile";
       return sectionWrap("hazards", "Hazards, flood risk, and shelter zones", `
         ${g.maps && g.maps.hazards ? `
           <div class="map-grid">
             <figure class="map-figure">
-              <img src="${g.maps.hazards}" alt="2, 5, and 10 mile hazard ring map">
-              <figcaption><span>2, 5, and 10 mile concentric rings around home.</span><span class="tabular">${g.weather ? `Prevailing wind: ${escapeHtml(g.weather.prevailingWindFrom)} toward ${escapeHtml(g.weather.prevailingWindToward)}` : ""}</span></figcaption>
+              <img src="${g.maps.hazards}" alt="${ringText} hazard ring map">
+              <figcaption><span>${ringText} concentric rings around home.</span><span class="tabular">${g.weather ? `Prevailing wind: ${escapeHtml(g.weather.prevailingWindFrom)} toward ${escapeHtml(g.weather.prevailingWindToward)}` : ""}</span></figcaption>
             </figure>
           </div>
         ` : ""}
@@ -1010,7 +1074,7 @@
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Site</th><th>Type</th><th>Distance and bearing</th><th>Wind relationship</th></tr></thead>
-              <tbody>${g.nuclearSites.map((n) => `<tr><td><strong>${escapeHtml(n.name)}</strong></td><td>${escapeHtml(n.type)}</td><td>${n.distMi.toFixed(1)} mi ${escapeHtml(n.compass)}</td><td>${escapeHtml(n.downwindNote)}</td></tr>`).join("")}</tbody>
+              <tbody>${g.nuclearSites.map((n) => `<tr><td><strong>${escapeHtml(n.name)}</strong></td><td>${escapeHtml(n.type)}</td><td>${escapeHtml(fmtDist(n.distMi, n.distKm))} ${escapeHtml(n.compass)}</td><td>${escapeHtml(n.downwindNote)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
@@ -1019,7 +1083,7 @@
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Facility</th><th>Category</th><th>Distance and bearing</th></tr></thead>
-              <tbody>${g.overpass.hazards.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong></td><td>${escapeHtml(h.kind)}</td><td>${h.distMi.toFixed(1)} mi ${escapeHtml(h.compass)}</td></tr>`).join("")}</tbody>
+              <tbody>${g.overpass.hazards.map((h) => `<tr><td><strong>${escapeHtml(h.name)}</strong></td><td>${escapeHtml(h.kind)}</td><td>${escapeHtml(fmtDist(h.distMi, h.distKm))} ${escapeHtml(h.compass)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
@@ -1033,7 +1097,7 @@
             <div class="table-wrap">
               <table class="data-table">
                 <thead><tr><th>Monitoring station</th><th>River / waterbody</th><th>Distance</th></tr></thead>
-                <tbody>${g.flood.stations.map((s) => `<tr><td><strong>${escapeHtml(s.label)}</strong></td><td>${escapeHtml(s.riverName || s.town || "-")}</td><td>${s.distMi ? `${escapeHtml(s.distMi)} mi` : "-"}</td></tr>`).join("")}</tbody>
+                <tbody>${g.flood.stations.map((s) => `<tr><td><strong>${escapeHtml(s.label)}</strong></td><td>${escapeHtml(s.riverName || s.town || "-")}</td><td>${s.distMi || s.distKm ? escapeHtml(fmtDist(s.distMi, s.distKm)) : "-"}</td></tr>`).join("")}</tbody>
               </table>
             </div>
           ` : ""}
@@ -1063,7 +1127,7 @@
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>Name</th><th>Type</th><th>Distance and bearing</th></tr></thead>
-              <tbody>${g.overpass.waterSources.map((w) => `<tr><td><strong>${escapeHtml(w.name)}</strong></td><td>${escapeHtml(w.kind)}</td><td>${w.distMi.toFixed(1)} mi ${escapeHtml(w.compass)}</td></tr>`).join("")}</tbody>
+              <tbody>${g.overpass.waterSources.map((w) => `<tr><td><strong>${escapeHtml(w.name)}</strong></td><td>${escapeHtml(w.kind)}</td><td>${escapeHtml(fmtDist(w.distMi, w.distKm))} ${escapeHtml(w.compass)}</td></tr>`).join("")}</tbody>
             </table>
           </div>
         ` : ""}
@@ -1132,17 +1196,22 @@
             <div style="padding-bottom:28px;margin-bottom:28px;border-bottom:1px solid var(--line-subtle)">
               <h3 style="margin-top:0">${escapeHtml(rt.dest.customName)} (${escapeHtml(rt.dest.label)})</h3>
               <p class="field-hint" style="margin-bottom:14px">
-                Walking distance: <strong>${escapeHtml(rt.walking.distMi)} miles</strong>. Adult pace: ${escapeHtml(rt.walking.adultWalkTime)}. Family pace: ${escapeHtml(rt.walking.familyWalkTime)}.
+                Walking distance: <strong>${escapeHtml(fmtDistLong(rt.walking.distMi, rt.walking.distKm))}</strong>. Adult pace: ${escapeHtml(rt.walking.adultWalkTime)}. Family pace: ${escapeHtml(rt.walking.familyWalkTime)}.
               </p>
               <div class="map-grid">
-                ${rt.walkingMap ? `<figure class="map-figure"><img src="${rt.walkingMap}" alt="Walking route"><figcaption><span>Walking route (avoids motorways)</span><span class="tabular">${escapeHtml(rt.walking.distMi)} mi</span></figcaption></figure>` : ""}
-                ${rt.drivingMap ? `<figure class="map-figure"><img src="${rt.drivingMap}" alt="Driving route"><figcaption><span>Driving route</span><span class="tabular">${escapeHtml(rt.driving.distMi)} mi, ${escapeHtml(rt.driving.driveTime)}</span></figcaption></figure>` : ""}
+                ${rt.walkingMap ? `<figure class="map-figure"><img src="${rt.walkingMap}" alt="Walking route"><figcaption><span>Walking route (avoids motorways)</span><span class="tabular">${escapeHtml(fmtDist(rt.walking.distMi, rt.walking.distKm))}</span></figcaption></figure>` : ""}
+                ${rt.drivingMap ? `<figure class="map-figure"><img src="${rt.drivingMap}" alt="Driving route"><figcaption><span>Driving route</span><span class="tabular">${escapeHtml(fmtDist(rt.driving.distMi, rt.driving.distKm))}, ${escapeHtml(rt.driving.driveTime)}</span></figcaption></figure>` : ""}
               </div>
               ${rt.walking.stopovers && rt.walking.stopovers.length ? `
                 <div class="table-wrap">
                   <table class="data-table">
                     <thead><tr><th>Stage</th><th>Distance</th><th>Suggested stopover area</th></tr></thead>
-                    <tbody>${rt.walking.stopovers.map((s) => `<tr><td><strong>${escapeHtml(s.day)}</strong></td><td>${escapeHtml(s.cumMiles)}</td><td>${escapeHtml(s.note)}</td></tr>`).join("")}</tbody>
+                    <tbody>${rt.walking.stopovers.map((s) => {
+                      const stopDist = getDistUnit() === "km"
+                        ? (s.cumKm || `${(parseFloat(s.cumMiles) * 1.60934).toFixed(1)} km`)
+                        : s.cumMiles;
+                      return `<tr><td><strong>${escapeHtml(s.day)}</strong></td><td>${escapeHtml(stopDist)}</td><td>${escapeHtml(s.note)}</td></tr>`;
+                    }).join("")}</tbody>
                   </table>
                 </div>
               ` : ""}
@@ -1162,7 +1231,7 @@
                 <tr><td><strong>Highest daily temperature</strong></td><td>${escapeHtml(g.weather.maxTempC)} °C</td><td>${escapeHtml(g.weather.maxTempDate)}</td></tr>
                 <tr><td><strong>Lowest daily temperature</strong></td><td>${escapeHtml(g.weather.minTempC)} °C</td><td>${escapeHtml(g.weather.minTempDate)}</td></tr>
                 <tr><td><strong>Wettest single day</strong></td><td>${escapeHtml(g.weather.maxRainMm)} mm</td><td>${escapeHtml(g.weather.maxRainDate)}</td></tr>
-                <tr><td><strong>Strongest wind speed</strong></td><td>${escapeHtml(g.weather.maxWindMph)} mph</td><td>${escapeHtml(g.weather.maxWindDate)}</td></tr>
+                <tr><td><strong>Strongest wind speed</strong></td><td>${escapeHtml(fmtWind(g.weather.maxWindMph))}</td><td>${escapeHtml(g.weather.maxWindDate)}</td></tr>
                 <tr><td><strong>Average rainfall and frost days</strong></td><td>${escapeHtml(g.weather.avgAnnualRainMm)} mm / ${escapeHtml(g.weather.avgFrostDaysPerYear)} frost days per year</td><td>${escapeHtml(g.weather.periodStart)} to ${escapeHtml(g.weather.periodEnd)}</td></tr>
               </tbody>
             </table>
@@ -1376,8 +1445,19 @@
     document.querySelectorAll("button[data-page-size]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.pageSize === (config.pdf.pageSize || "a4"));
     });
+    const distUnit = getDistUnit();
+    document.querySelectorAll("button[data-distance-unit]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.distanceUnit === distUnit);
+    });
+    const notesCount = config.pdf.blankNotesPages || 0;
     document.querySelectorAll("button[data-notes-pages]").forEach((btn) => {
-      btn.classList.toggle("active", parseInt(btn.dataset.notesPages, 10) === (config.pdf.blankNotesPages || 0));
+      btn.classList.toggle("active", parseInt(btn.dataset.notesPages, 10) === notesCount);
+    });
+    const notesStyleField = $("notesStyleField");
+    if (notesStyleField) notesStyleField.classList.toggle("hidden", notesCount === 0);
+    const notesStyle = config.pdf.blankNotesStyle || "lined";
+    document.querySelectorAll("button[data-notes-style]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.notesStyle === notesStyle);
     });
     $("duplexMarginsToggle").checked = !!config.pdf.duplexMargins;
     $("monochromeToggle").checked = !!config.pdf.monochrome;
@@ -1510,7 +1590,7 @@
   function renderSettings() {
     applyTheme();
     const verBadge = $("appVersionBadge");
-    if (verBadge) verBadge.textContent = `v${window.HEB.VERSION || "1.1.0"}`;
+    if (verBadge) verBadge.textContent = `v${window.HEB.VERSION || "1.1.3"}`;
 
     const list = $("dataSourcesList");
     const allEnabled = window.HEB.DATA.DATA_SOURCES.every((d) => !!config.dataSources[d.id]);
@@ -1745,9 +1825,32 @@
       });
     });
 
+    document.querySelectorAll("button[data-distance-unit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextUnit = btn.dataset.distanceUnit === "km" ? "km" : "mi";
+        if (config.pdf.distanceUnit === nextUnit) return;
+        config.pdf.distanceUnit = nextUnit;
+        persist(false);
+        renderCoverStudio();
+        if (guideData) {
+          renderGuidePreview();
+          rerenderMapsForUnit();
+        }
+      });
+    });
+
     document.querySelectorAll("button[data-notes-pages]").forEach((btn) => {
       btn.addEventListener("click", () => {
         config.pdf.blankNotesPages = parseInt(btn.dataset.notesPages, 10) || 0;
+        persist(false);
+        renderCoverStudio();
+      });
+    });
+
+    document.querySelectorAll("button[data-notes-style]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.notesStyle;
+        config.pdf.blankNotesStyle = ["lined", "grid", "blank"].includes(val) ? val : "lined";
         persist(false);
         renderCoverStudio();
       });

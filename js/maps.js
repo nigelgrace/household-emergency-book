@@ -72,7 +72,8 @@
   }
 
   // Draw North Arrow & Scale Bar
-  function drawMapFurniture(ctx, w, h, centerLat, zoom, subtitle) {
+  function drawMapFurniture(ctx, w, h, centerLat, zoom, subtitle, unit) {
+    const isKm = unit === "km";
     ctx.strokeStyle = "#111418";
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, w - 2, h - 2);
@@ -101,16 +102,26 @@
     // Scale Bar (bottom-left)
     const mpp = metersPerPixel(centerLat, zoom);
     const targetPx = 120;
-    const rawMiles = (targetPx * mpp) / 1609.34;
-    const niceMiles = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50].find((v) => v >= rawMiles * 0.65) || 10;
-    const barPx = Math.round((niceMiles * 1609.34) / mpp);
+    let barPx = 100;
+    let scaleLabel = "";
+    if (isKm) {
+      const rawKm = (targetPx * mpp) / 1000;
+      const niceKm = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find((v) => v >= rawKm * 0.65) || 10;
+      barPx = Math.round((niceKm * 1000) / mpp);
+      scaleLabel = `${niceKm} km`;
+    } else {
+      const rawMiles = (targetPx * mpp) / 1609.34;
+      const niceMiles = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50].find((v) => v >= rawMiles * 0.65) || 10;
+      barPx = Math.round((niceMiles * 1609.34) / mpp);
+      scaleLabel = `${niceMiles} mi`;
+    }
 
     const bx = 14, by = h - 32;
     ctx.fillStyle = "rgba(255,255,255,0.92)";
-    ctx.fillRect(bx - 6, by - 14, Math.max(barPx + 22, 130), 34);
+    ctx.fillRect(bx - 6, by - 14, Math.max(barPx + 22, 92), 34);
     ctx.strokeStyle = "#111418";
     ctx.lineWidth = 1;
-    ctx.strokeRect(bx - 6, by - 14, Math.max(barPx + 22, 130), 34);
+    ctx.strokeRect(bx - 6, by - 14, Math.max(barPx + 22, 92), 34);
 
     ctx.fillStyle = "#111418";
     ctx.fillRect(bx, by + 4, barPx, 5);
@@ -118,7 +129,7 @@
     ctx.fillRect(bx + barPx / 2, by + 5, barPx / 2 - 1, 3);
     ctx.fillStyle = "#111418";
     ctx.font = "700 11px sans-serif";
-    ctx.fillText(`${niceMiles} mi (${(niceMiles * 1.609).toFixed(1)} km)`, bx, by - 1);
+    ctx.fillText(scaleLabel, bx, by - 1);
 
     if (subtitle) {
       ctx.font = "600 10px sans-serif";
@@ -207,7 +218,7 @@
   }
 
   // 1. Local Street & Services Map
-  async function renderLocalMap(home, localData, useTiles) {
+  async function renderLocalMap(home, localData, useTiles, unit) {
     const w = 960, h = 560, zoom = 14;
     const { canvas, ctx, project } = await renderBaseMap(home.lat, home.lon, zoom, w, h, useTiles);
 
@@ -229,33 +240,36 @@
     const hp = project(home.lat, home.lon);
     drawPin(ctx, hp.x, hp.y, "#c41e1a", "HOME");
 
-    drawMapFurniture(ctx, w, h, home.lat, zoom, "© Esri / OpenStreetMap contributors");
+    drawMapFurniture(ctx, w, h, home.lat, zoom, "© Esri / OpenStreetMap contributors", unit);
     return canvas.toDataURL("image/png");
   }
 
-  // 2. Wider 2-, 5-, and 10-Mile Hazard & Distance Ring Map
-  async function renderHazardRingMap(home, hazards, nuclearSites, weather, useTiles) {
-    const w = 960, h = 560, zoom = 10;
+  // 2. Wider 2-, 5-, and 10-Mile (or KM) Hazard & Distance Ring Map
+  async function renderHazardRingMap(home, hazards, nuclearSites, weather, useTiles, unit) {
+    const isKm = unit === "km";
+    const w = 960, h = 560, zoom = isKm ? 11 : 10;
     const { canvas, ctx, project } = await renderBaseMap(home.lat, home.lon, zoom, w, h, useTiles);
 
     const hp = project(home.lat, home.lon);
     const mpp = metersPerPixel(home.lat, zoom);
+    const metersPerUnit = isKm ? 1000 : 1609.34;
+    const unitLabel = isKm ? "km" : "mi";
 
-    [2, 5, 10].forEach((miles) => {
-      const rPx = (miles * 1609.34) / mpp;
+    [2, 5, 10].forEach((dist) => {
+      const rPx = (dist * metersPerUnit) / mpp;
       ctx.beginPath();
       ctx.arc(hp.x, hp.y, rPx, 0, Math.PI * 2);
-      ctx.strokeStyle = miles === 2 ? "#c41e1a" : "#111418";
-      ctx.lineWidth = miles === 2 ? 2 : 1.4;
-      ctx.setLineDash(miles === 10 ? [6, 4] : []);
+      ctx.strokeStyle = dist === 2 ? "#c41e1a" : "#111418";
+      ctx.lineWidth = dist === 2 ? 2 : 1.4;
+      ctx.setLineDash(dist === 10 ? [6, 4] : []);
       ctx.stroke();
       ctx.setLineDash([]);
 
       ctx.fillStyle = "rgba(255,255,255,0.92)";
-      ctx.fillRect(hp.x + rPx - 18, hp.y - 9, 36, 16);
+      ctx.fillRect(hp.x + rPx - 20, hp.y - 9, 40, 16);
       ctx.fillStyle = "#111418";
       ctx.font = "700 10px sans-serif";
-      ctx.fillText(`${miles} mi`, hp.x + rPx - 14, hp.y + 3);
+      ctx.fillText(`${dist} ${unitLabel}`, hp.x + rPx - 15, hp.y + 3);
     });
 
     (hazards || []).slice(0, 6).forEach((hz) => {
@@ -281,12 +295,12 @@
       ctx.fillText(`PREVAILING WIND: ${weather.prevailingWindFrom} -> ${weather.prevailingWindToward}`, 22, 34);
     }
 
-    drawMapFurniture(ctx, w, h, home.lat, zoom, "2 / 5 / 10 MILE RINGS · © Esri");
+    drawMapFurniture(ctx, w, h, home.lat, zoom, isKm ? "2 / 5 / 10 KM RINGS · © Esri" : "2 / 5 / 10 MILE RINGS · © Esri", unit);
     return canvas.toDataURL("image/png");
   }
 
   // 3. Route Map (Walking / Driving to Loved One)
-  async function renderRouteMap(home, dest, route, useTiles) {
+  async function renderRouteMap(home, dest, route, useTiles, unit) {
     const w = 960, h = 480;
     const coords = (route && route.coords && route.coords.length >= 2)
       ? route.coords
@@ -339,7 +353,7 @@
     drawPin(ctx, dp.x, dp.y, "#146c43", dest.customName || "DESTINATION");
 
     const tag = route.mode === "driving" ? "DRIVING ROUTE · © Esri" : "WALKING ROUTE (NO MOTORWAYS) · © Esri";
-    drawMapFurniture(ctx, w, h, cLat, zoom, tag);
+    drawMapFurniture(ctx, w, h, cLat, zoom, tag, unit);
     return canvas.toDataURL("image/png");
   }
 

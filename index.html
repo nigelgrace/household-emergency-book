@@ -283,12 +283,34 @@
             </div>
 
             <div class="field" style="margin-top:16px">
-              <span class="field-label">Blank household notes pages (end of book)</span>
+              <span class="field-label">Distance units</span>
               <div>
-                <div class="segmented" role="group" aria-label="Blank notes pages">
+                <div class="segmented" role="group" aria-label="Distance units">
+                  <button type="button" class="segmented-btn active" data-distance-unit="mi">Miles (mi)</button>
+                  <button type="button" class="segmented-btn" data-distance-unit="km">Kilometres (km)</button>
+                </div>
+              </div>
+              <p class="field-hint">Applies to local distances, map scale bars, hazard rings, routes to loved ones, and wind speeds in Preview and PDF.</p>
+            </div>
+
+            <div class="field" style="margin-top:16px">
+              <span class="field-label">Household notes pages (end of book)</span>
+              <div>
+                <div class="segmented" role="group" aria-label="Household notes pages">
                   <button type="button" class="segmented-btn active" data-notes-pages="0">None</button>
                   <button type="button" class="segmented-btn" data-notes-pages="1">1 page</button>
                   <button type="button" class="segmented-btn" data-notes-pages="2">2 pages</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field hidden" id="notesStyleField" style="margin-top:14px">
+              <span class="field-label">Notes page style</span>
+              <div>
+                <div class="segmented" role="group" aria-label="Notes page style">
+                  <button type="button" class="segmented-btn active" data-notes-style="lined">Lined</button>
+                  <button type="button" class="segmented-btn" data-notes-style="grid">Grid</button>
+                  <button type="button" class="segmented-btn" data-notes-style="blank">Blank</button>
                 </div>
               </div>
             </div>
@@ -388,7 +410,7 @@
         <div class="block">
           <div class="block-head">
             <h2 class="block-title">About</h2>
-            <span class="version-pill tabular" id="appVersionBadge">v1.1.2</span>
+            <span class="version-pill tabular" id="appVersionBadge">v1.1.3</span>
           </div>
           <p class="block-desc">
             UK Emergency Book is a free, open-source local tool for creating printable household emergency handbooks. View the source code or download updates on GitHub:

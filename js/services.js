@@ -564,12 +564,16 @@
         message: a.message || ""
       }));
 
-      const stations = (stationsOk && sRes.value && sRes.value.items ? sRes.value.items : []).slice(0, 5).map((s) => ({
-        label: s.label || "Monitoring Station",
-        riverName: s.riverName || "",
-        town: s.town || "",
-        distMi: s.lat && s.long ? kmToMiles(haversineKm(lat, lon, s.lat, s.long)).toFixed(1) : ""
-      }));
+      const stations = (stationsOk && sRes.value && sRes.value.items ? sRes.value.items : []).slice(0, 5).map((s) => {
+        const dKm = s.lat && s.long ? haversineKm(lat, lon, s.lat, s.long) : null;
+        return {
+          label: s.label || "Monitoring Station",
+          riverName: s.riverName || "",
+          town: s.town || "",
+          distKm: dKm !== null ? dKm.toFixed(1) : "",
+          distMi: dKm !== null ? kmToMiles(dKm).toFixed(1) : ""
+        };
+      });
 
       return {
         status: "live",
@@ -643,9 +647,12 @@
       const rawSteps = (rt.legs && rt.legs[0] && rt.legs[0].steps) || [];
       const milestones = [];
       let accumMi = 0;
+      let accumKm = 0;
       for (const st of rawSteps) {
-        const stMi = kmToMiles((st.distance || 0) / 1000);
+        const stKm = (st.distance || 0) / 1000;
+        const stMi = kmToMiles(stKm);
         accumMi += stMi;
+        accumKm += stKm;
         const name = (st.name || "").trim();
         const type = st.maneuver && st.maneuver.type ? st.maneuver.type : "";
         const mod = st.maneuver && st.maneuver.modifier ? st.maneuver.modifier : "";
@@ -657,8 +664,10 @@
               : `${mod ? mod.charAt(0).toUpperCase() + mod.slice(1) + " onto " : "Follow "}${name}`;
           milestones.push({
             atMile: accumMi.toFixed(1),
+            atKm: accumKm.toFixed(1),
             instruction: action,
-            legMi: stMi.toFixed(1)
+            legMi: stMi.toFixed(1),
+            legKm: stKm.toFixed(1)
           });
         }
       }
@@ -681,6 +690,7 @@
             stopovers.push({
               day: `Day ${day}`,
               cumMiles: `${targetMi.toFixed(1)} mi`,
+              cumKm: `${(targetMi * 1.60934).toFixed(1)} km`,
               note: day === days
                 ? `Arrive at ${to.customName}`
                 : `Aim for shelter/campsite near ${pt[1].toFixed(3)}°N, ${Math.abs(pt[0]).toFixed(3)}°${pt[0] < 0 ? "W" : "E"}`
@@ -725,7 +735,7 @@
       familyWalkTime: estMi <= 10 ? `~${(estMi / 2).toFixed(1)} hrs (est.)` : `~${Math.ceil(estMi / 10)} day(s) (est.)`,
       stopovers: [],
       milestones: [
-        { atMile: "0.0", instruction: `Head generally ${brg} toward ${to.customName} (${to.label})`, legMi: estMi.toFixed(1) }
+        { atMile: "0.0", atKm: "0.0", instruction: `Head generally ${brg} toward ${to.customName} (${to.label})`, legMi: estMi.toFixed(1), legKm: (estMi / 0.621371).toFixed(1) }
       ],
       coords: [[from.lon, from.lat], [to.lon, to.lat]]
     };
