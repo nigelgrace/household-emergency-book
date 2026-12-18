@@ -25,11 +25,18 @@ $checks = @(
   @{ Name = "GOV.UK Check Flooding Eng";  Url = "https://check-for-flooding.service.gov.uk/" }
 )
 
-Write-Host "Checking live online data sources on $(Get-Date -Format 'dd MMMM yyyy')..." -ForegroundColor Cyan
+$appVersion = "1.1.4"
+$dataUkPath = Join-Path $PSScriptRoot "..\js\data-uk.js"
+if (Test-Path $dataUkPath) {
+  $verMatch = Select-String -Path $dataUkPath -Pattern 'window\.HEB\.VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+  if ($verMatch) { $appVersion = $verMatch.Matches[0].Groups[1].Value }
+}
+
+Write-Host "Checking live online data sources on $(Get-Date -Format 'dd MMMM yyyy') (v$appVersion)..." -ForegroundColor Cyan
 $failed = 0
 foreach ($c in $checks) {
   try {
-    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/1.1.3 (local verification script)" }
+    $headers = @{ "User-Agent" = "UKHouseholdEmergencyBook/$appVersion (local verification script)" }
     if ($c.Method -eq "POST") {
       $res = Invoke-WebRequest -Uri $c.Url -Method Post -Body $c.Body -ContentType "application/x-www-form-urlencoded;charset=UTF-8" -Headers $headers -TimeoutSec 12 -UseBasicParsing
     } else {

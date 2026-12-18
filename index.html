@@ -46,7 +46,7 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">Build your household emergency book</h1>
-          <p class="page-intro">Enter a UK postcode or town to assemble a printable handbook with local maps, emergency numbers, first aid, and walking routes. Everything runs locally on your computer.</p>
+          <p class="page-intro">Enter a UK postcode or town to assemble a printable handbook with local maps, emergency numbers, first aid, and walking routes. Runs locally in your browser with no account or server required.</p>
         </div>
       </div>
 
@@ -255,10 +255,13 @@
 
               <div id="fullpageControlsWrap" class="hidden" style="margin-top:20px;padding-top:18px;border-top:1px solid var(--line-subtle)">
                 <div class="field">
-                  <label class="field-label" for="fullPageOpacitySlider">
-                    <span>Graphic opacity</span>
-                    <span class="tabular" id="fullPageOpacityValue">18%</span>
-                  </label>
+                  <div class="field-label">
+                    <label for="fullPageOpacitySlider">Graphic opacity</label>
+                    <span style="display:inline-flex;align-items:center;gap:12px">
+                      <button type="button" class="btn-link" id="resetOpacityBtn" style="padding:0" disabled>Reset (18%)</button>
+                      <span class="tabular" id="fullPageOpacityValue">18%</span>
+                    </span>
+                  </div>
                   <input type="range" id="fullPageOpacitySlider" class="range-input" min="5" max="45" step="1" value="18">
                   <p class="field-hint">Capped at 45% opacity so your cover title and postcode stay easy to read when printed.</p>
                 </div>
@@ -427,7 +430,7 @@
               <button type="button" class="segmented-btn" id="themeDarkBtn">Dark</button>
             </div>
           </div>
-          <p class="block-desc">Exported PDF books always render on print-ready white A4 paper regardless of screen theme.</p>
+          <p class="block-desc">Exported PDF books always render on print-ready white A4 or A5 paper regardless of screen theme.</p>
         </div>
 
         <div class="block">

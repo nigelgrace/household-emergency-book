@@ -828,7 +828,10 @@
 
           if (guideData.flood) {
             drawSubheading("Flood monitoring and water gauges");
-            drawProse(guideData.flood.note, false);
+            const floodNote = guideData.flood.status === "live"
+              ? `Live Environment Agency flood monitoring checked: ${guideData.flood.activeAlerts.length} active alert(s) and ${guideData.flood.stations.length} nearby river/sea gauge(s) within ${isKm ? `${guideData.flood.radiusKm || 10} km` : `${((guideData.flood.radiusKm || 10) * 0.621371).toFixed(1)} miles`}.`
+              : guideData.flood.note;
+            drawProse(floodNote, false);
             if (guideData.flood.portalUrl) {
               drawProse(`Official flood portal: ${guideData.flood.portalUrl}`, true);
             }

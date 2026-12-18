@@ -1090,7 +1090,11 @@
         ${g.flood ? `
           <div class="notice">
             <div class="notice-title">Flood monitoring</div>
-            <div>${escapeHtml(g.flood.note)}</div>
+            <div>${escapeHtml(
+              g.flood.status === "live"
+                ? `Live Environment Agency flood monitoring checked: ${g.flood.activeAlerts.length} active alert(s) and ${g.flood.stations.length} nearby river/sea gauge(s) within ${getDistUnit() === "km" ? `${g.flood.radiusKm || 10} km` : `${((g.flood.radiusKm || 10) * 0.621371).toFixed(1)} miles`}.`
+                : g.flood.note
+            )}</div>
             ${g.flood.portalUrl ? `<div style="margin-top:6px"><a href="${escapeHtml(g.flood.portalUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--ink);font-weight:600">${escapeHtml(g.flood.portalUrl)}</a></div>` : ""}
           </div>
           ${g.flood.stations && g.flood.stations.length ? `
@@ -1438,8 +1442,11 @@
     const resetLogoSizeBtn = $("resetLogoSizeBtn");
     if (resetLogoSizeBtn) resetLogoSizeBtn.disabled = logoSizeMm === 34;
 
-    $("fullPageOpacitySlider").value = cov.fullPageOpacity || 18;
-    $("fullPageOpacityValue").textContent = `${cov.fullPageOpacity || 18}%`;
+    const fullOpacity = cov.fullPageOpacity || 18;
+    $("fullPageOpacitySlider").value = fullOpacity;
+    $("fullPageOpacityValue").textContent = `${fullOpacity}%`;
+    const resetOpacityBtn = $("resetOpacityBtn");
+    if (resetOpacityBtn) resetOpacityBtn.disabled = fullOpacity === 18;
 
     // Print & page layout controls
     document.querySelectorAll("button[data-page-size]").forEach((btn) => {
@@ -1518,7 +1525,7 @@
     const topPad = isTopLogo ? `${logoPx + 9}px` : "22px";
 
     const showCoverPgNum = config.pdf.includePageNumbers && config.pdf.includeCoverPageNumber;
-    const footerRightParts = [];
+    const footerRightParts = [`v${window.HEB.VERSION || "1.1.4"}`];
     if (config.pdf.includeCreationDate) {
       footerRightParts.push(`Created ${dateStr}`);
       if (config.pdf.includeReviewDate) footerRightParts.push(`Review ${reviewStr}`);
@@ -1527,8 +1534,8 @@
 
     const qjItems = [
       { q: "Something just happened?", sec: "first10" },
-      { q: "Local help and numbers", sec: "localDirectory" },
-      { q: "Getting to loved ones", sec: "routes" }
+      { q: "Need local help or numbers?", sec: "localDirectory" },
+      { q: "Getting to loved ones?", sec: "routes" }
     ].filter((c) => !!config.sections[c.sec]);
 
     const isA5 = config.pdf.pageSize === "a5";
@@ -1771,9 +1778,23 @@
     $("fullPageOpacitySlider").addEventListener("input", (e) => {
       config.cover.fullPageOpacity = parseInt(e.target.value, 10) || 18;
       $("fullPageOpacityValue").textContent = `${config.cover.fullPageOpacity}%`;
+      const resetOpBtn = $("resetOpacityBtn");
+      if (resetOpBtn) resetOpBtn.disabled = config.cover.fullPageOpacity === 18;
       persist(false);
       renderLiveA4CoverPreview();
     });
+
+    const resetOpacityBtn = $("resetOpacityBtn");
+    if (resetOpacityBtn) {
+      resetOpacityBtn.addEventListener("click", () => {
+        config.cover.fullPageOpacity = 18;
+        $("fullPageOpacitySlider").value = 18;
+        $("fullPageOpacityValue").textContent = "18%";
+        resetOpacityBtn.disabled = true;
+        persist(false);
+        renderLiveA4CoverPreview();
+      });
+    }
 
     $("customGraphicUpload").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];

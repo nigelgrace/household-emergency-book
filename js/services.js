@@ -161,7 +161,7 @@
     };
   }
 
-  // Internal helper: race distinct Overpass mirrors (avoid hitting same cluster twice)
+  // Internal helper: race distinct Overpass mirrors and abort losing requests once fastest responds
   async function runOverpassQuery(query, timeoutMs) {
     const endpoints = [
       "https://overpass-api.de/api/interpreter",
@@ -169,25 +169,36 @@
       "https://overpass.private.coffee/api/interpreter"
     ];
 
-    const attempts = endpoints.map((ep) =>
-      fetchWithTimeout(
-        ep,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-          body: "data=" + encodeURIComponent(query)
-        },
-        timeoutMs
-      ).then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      }).then((json) => {
-        if (!json || !Array.isArray(json.elements)) throw new Error("Bad JSON");
-        return json;
-      })
-    );
+    const controllers = endpoints.map(() => new AbortController());
+    const timers = [];
 
-    return Promise.any(attempts);
+    const attempts = endpoints.map((ep, idx) => {
+      const controller = controllers[idx];
+      const timer = setTimeout(() => controller.abort(), timeoutMs || 12000);
+      timers.push(timer);
+      return fetch(ep, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: "data=" + encodeURIComponent(query),
+        signal: controller.signal
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((json) => {
+          if (!json || !Array.isArray(json.elements)) throw new Error("Bad JSON");
+          return json;
+        })
+        .finally(() => clearTimeout(timer));
+    });
+
+    try {
+      return await Promise.any(attempts);
+    } finally {
+      timers.forEach((t) => clearTimeout(t));
+      controllers.forEach((c) => c.abort());
+    }
   }
 
   // Lightweight Photon OSM fallback when public Overpass servers are overloaded
@@ -577,9 +588,10 @@
 
       return {
         status: "live",
+        radiusKm: 10,
         activeAlerts,
         stations,
-        note: `Live Environment Agency flood monitoring checked: ${activeAlerts.length} active alert(s) and ${stations.length} nearby river/sea gauge(s) within 10 miles.`
+        note: `Live Environment Agency flood monitoring checked: ${activeAlerts.length} active alert(s) and ${stations.length} nearby river/sea gauge(s) within 10 km (6.2 miles).`
       };
     }
 

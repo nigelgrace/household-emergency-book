@@ -694,9 +694,8 @@ input[type="file"].input::file-selector-button:hover {
   color: var(--ink-secondary);
 }
 
-/* Plain Inline Notice (Single Left Accent Rule, No Heavy Box) */
+/* Plain Inline Notice (Clean Flush-Left Tint, No Side Bar) */
 .notice {
-  border-left: 3px solid var(--ink);
   background: var(--bg-tint);
   padding: 12px 16px;
   font-size: var(--text-body);
@@ -704,13 +703,16 @@ input[type="file"].input::file-selector-button:hover {
 }
 
 .notice-accent {
-  border-left-color: var(--accent);
   background: var(--accent-tint);
 }
 
 .notice-title {
   font-weight: 700;
   margin: 0 0 4px;
+}
+
+.notice-accent .notice-title {
+  color: var(--accent);
 }
 
 /* Fetch Progress Log */
@@ -1163,22 +1165,22 @@ input[type="file"].input::file-selector-button:hover {
 }
 
 .a4-qj-card {
-  border: 1px solid #111418;
-  border-top: 3px solid #c41e1a;
+  border-top: 2px solid #c41e1a;
+  border-bottom: 1px solid #c6ccd4;
   background: rgba(255, 255, 255, 0.92);
-  padding: 6px;
+  padding: 6px 2px;
 }
 
 .a4-qj-q {
   font-size: 0.62rem;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
   margin-bottom: 4px;
 }
 
 .a4-qj-p {
   font-size: 0.62rem;
-  color: #c41e1a;
+  color: #111418;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }

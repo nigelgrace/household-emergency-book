@@ -4,10 +4,20 @@ All notable changes to **UK Household Emergency Book** are documented in this fi
 
 ## [1.1.4] - 2026-12-18
 
+### Added
+- **Graphic Opacity Reset Control:** Added a **Reset (18%)** button beside the **Graphic opacity** slider on the **Cover & PDF** tab (automatically disabled when already at the 18% default).
+
 ### Changed
 - **Privacy & Data Modal:** Removed the duplicate **Close** button from the top-right header of the **Privacy and data** dialog, leaving **Done** in the footer (along with backdrop click and `Esc`).
+- **Live Cover Preview & Notice Parity:** Aligned cover quick-jump cards (open top/bottom rules, dark ink page labels, matching wording) and footer version stamp (`v1.1.4`) with the exported PDF, and removed vertical left accent bars from web `.notice` callouts to match the cleaner PDF callout style.
+- **Copy Hygiene:** Updated Settings → Appearance copy to reflect **A4 or A5** paper and aligned the Builder intro line with the Privacy modal.
+- **Overpass Mirror Cancellation:** Aborts slower Overpass mirror requests as soon as the fastest mirror responds, reducing unnecessary bandwidth and load on public OSM mirrors.
+- **Dynamic Verification Script Version:** `scripts/verify-data-sources.ps1` now reads `window.HEB.VERSION` from `js/data-uk.js` for its `User-Agent` header instead of hardcoding a version string.
 - Refreshed `FIRST_AID_METADATA.retrievedDate` to `18 December 2026` after re-verifying live NHS.uk First Aid pages and public UK data sources.
 - Bumped app version to `v1.1.4`.
+
+### Fixed
+- **Environment Agency Flood Radius Text:** Fixed the flood monitoring summary to report the actual `10 km` / `6.2 miles` API query radius dynamically according to the user's selected **Miles / Kilometres** unit in both Preview and exported PDFs.
 
 ## [1.1.3] - 2026-12-16
 
