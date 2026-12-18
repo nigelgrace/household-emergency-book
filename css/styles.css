@@ -1317,11 +1317,6 @@ input[type="file"].input::file-selector-button:hover {
   color: var(--ink);
 }
 
-.modal-close-btn {
-  padding: 6px 12px;
-  font-size: var(--text-sm);
-}
-
 .modal-body {
   padding: 20px 24px;
   flex: 1;

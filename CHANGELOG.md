@@ -2,6 +2,13 @@
 
 All notable changes to **UK Household Emergency Book** are documented in this file.
 
+## [1.1.4] - 2026-12-18
+
+### Changed
+- **Privacy & Data Modal:** Removed the duplicate **Close** button from the top-right header of the **Privacy and data** dialog, leaving **Done** in the footer (along with backdrop click and `Esc`).
+- Refreshed `FIRST_AID_METADATA.retrievedDate` to `18 December 2026` after re-verifying live NHS.uk First Aid pages and public UK data sources.
+- Bumped app version to `v1.1.4`.
+
 ## [1.1.3] - 2026-12-16
 
 ### Added

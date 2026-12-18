@@ -6,7 +6,7 @@
 
 (function () {
   window.HEB = window.HEB || {};
-  window.HEB.VERSION = "1.1.3";
+  window.HEB.VERSION = "1.1.4";
 
   // 13 Toggleable Guide Sections (Data Source URLs sits immediately before Printable Extras)
   const SECTIONS = [
@@ -291,7 +291,7 @@
   // First Aid Provenance (MUST be re-checked against live NHS.uk pages on every rebuild)
   const FIRST_AID_METADATA = {
     source: "NHS.uk First Aid (nhs.uk/conditions/first-aid) & UK Chief Medical Officers (GOV.UK)",
-    retrievedDate: "15 December 2026",
+    retrievedDate: "18 December 2026",
     url: "https://www.nhs.uk/conditions/first-aid/"
   };
 

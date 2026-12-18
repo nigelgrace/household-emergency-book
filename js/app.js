@@ -1590,7 +1590,7 @@
   function renderSettings() {
     applyTheme();
     const verBadge = $("appVersionBadge");
-    if (verBadge) verBadge.textContent = `v${window.HEB.VERSION || "1.1.3"}`;
+    if (verBadge) verBadge.textContent = `v${window.HEB.VERSION || "1.1.4"}`;
 
     const list = $("dataSourcesList");
     const allEnabled = window.HEB.DATA.DATA_SOURCES.every((d) => !!config.dataSources[d.id]);
@@ -1958,9 +1958,8 @@
       document.querySelectorAll("[data-open-privacy]").forEach((btn) => {
         btn.addEventListener("click", openPrivacyModal);
       });
-      [$("closePrivacyModalBtn"), $("closePrivacyModalFooterBtn")].filter(Boolean).forEach((btn) => {
-        btn.addEventListener("click", closePrivacyModal);
-      });
+      const closeFooterBtn = $("closePrivacyModalFooterBtn");
+      if (closeFooterBtn) closeFooterBtn.addEventListener("click", closePrivacyModal);
       privacyModal.addEventListener("click", (e) => {
         if (e.target === privacyModal) closePrivacyModal();
       });

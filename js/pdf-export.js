@@ -56,7 +56,7 @@
     const isKm = pdfCfg.distanceUnit === "km";
     const isDuplex = !!pdfCfg.duplexMargins;
     const isMono = !!pdfCfg.monochrome;
-    const appVersion = window.HEB.VERSION || "1.1.3";
+    const appVersion = window.HEB.VERSION || "1.1.4";
 
     function fmtDist(distMi, distKm) {
       if (isKm) {

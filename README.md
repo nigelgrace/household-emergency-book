@@ -1,4 +1,4 @@
-# UK Household Emergency Book (v1.1.3)
+# UK Household Emergency Book (v1.1.4)
 
 A **100% free, local, zero-server** browser application that turns any UK postcode (or UK city/town centre) into a print-ready, personalised **A4 or A5 PDF emergency handbook** for your household.
 
@@ -15,7 +15,7 @@ Designed to be shared freely with family, friends, and neighbours—just downloa
   - Toggle Cover Page ON/OFF (turning it off hides cover settings without forgetting them).
   - Choose a custom cover title & subtitle, and pick between **None**, **Logo** (with adjustable position & size), or **Full-Page Graphic** (with adjustable semi-transparency for crisp readability).
   - Choose from built-in print-ready artwork or upload your own PNG/JPG/SVG (max 2 MB).
-  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.3`) is printed in page footers and shown in Settings → About.
+  - Toggle **Creation Date**, **Annual Review Reminder** (+12 months), and **Page Numbers** (with optional cover page numbering). App version (`v1.1.4`) is printed in page footers and shown in Settings → About.
 - **Settings & Privacy:** Light/Dark mode toggle, strict Content-Security-Policy, dedicated **Privacy & data** modal (accessible from the Builder sidebar, Settings → About, and footer), per-source toggles for every public UK data source (with **Select All**), automatic local saving (`localStorage`), and validated JSON config Export/Import.
 
 ## Running Locally
